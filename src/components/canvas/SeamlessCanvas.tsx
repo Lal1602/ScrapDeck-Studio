@@ -21,7 +21,12 @@ import {
 } from 'lucide-react';
 import { useStudioStore } from '../../store/useStudioStore';
 import { BrushStyle, SceneElement, SLIDE_WIDTH } from '../../types/scene';
-import { countForegroundPhotoSlots, countPhotoSlots, getSlotTargetBounds } from '../../templates/blueprintEngine';
+import {
+  countForegroundPhotoSlots,
+  countPhotoSlots,
+  getSlotTargetBounds,
+  solveOptimalSlideCountForTargetSlots,
+} from '../../templates/blueprintEngine';
 import { isElementVisibleAtOrnamentLevel } from '../../templates/ornamentEngine';
 import { getCrumpledPaperDataUrl, getFilmGrainDataUrl } from '../../utils/filters';
 import { crossesSlideSeam, getSlideHeight, getTotalWidth } from '../../utils/geometry';
@@ -193,7 +198,18 @@ export const SeamlessCanvas: React.FC = () => {
     () => Object.values(mediaMap).filter((m) => !m.isDemo && !m.isCutout).length,
     [mediaMap]
   );
-  const slotBounds = useMemo(() => getSlotTargetBounds(project.slideCount), [project.slideCount]);
+  const slotBounds = useMemo(() => getSlotTargetBounds(), []);
+  const previewTargetNum = Math.max(
+    slotBounds.min,
+    Math.min(slotBounds.max, parseInt(slotDraftValue, 10) || fgPhotoSlots)
+  );
+  const previewSolved = useMemo(
+    () =>
+      showSlotPopover
+        ? solveOptimalSlideCountForTargetSlots(project.themeId, project.aspectRatio, project.density, previewTargetNum)
+        : { slideCount: project.slideCount, naturalSlots: fgPhotoSlots },
+    [showSlotPopover, project.themeId, project.aspectRatio, project.density, previewTargetNum, project.slideCount, fgPhotoSlots]
+  );
 
   useEffect(() => {
     if (!showSlotPopover) return;
@@ -1805,11 +1821,11 @@ export const SeamlessCanvas: React.FC = () => {
                   </div>
 
                   <div className="flex items-center justify-between text-[10px] text-zinc-400 font-mono px-0.5">
-                    <span>
-                      ≈ {((parseInt(slotDraftValue, 10) || fgPhotoSlots) / Math.max(1, project.slideCount)).toFixed(1)} foto/slide
+                    <span className="text-sky-300 font-semibold">
+                      → {previewSolved.slideCount} slide (≈ {(previewTargetNum / Math.max(1, previewSolved.slideCount)).toFixed(1)}/slide)
                     </span>
                     <span>
-                      Rentang {slotBounds.min}–{slotBounds.max}
+                      {slotBounds.min}–{slotBounds.max}
                     </span>
                   </div>
                 </div>
@@ -1867,7 +1883,7 @@ export const SeamlessCanvas: React.FC = () => {
                     onClick={() => applySlotTargetDraft()}
                     className="flex-1 py-1.5 px-3 rounded-lg bg-amber-400 hover:bg-amber-300 text-zinc-950 text-[11px] font-extrabold transition shadow-sm"
                   >
-                    Terapkan ({Math.max(slotBounds.min, Math.min(slotBounds.max, parseInt(slotDraftValue, 10) || fgPhotoSlots))})
+                    Terapkan ({previewTargetNum} slot · {previewSolved.slideCount} slide)
                   </button>
                 </div>
               </div>

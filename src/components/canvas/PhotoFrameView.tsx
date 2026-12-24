@@ -571,7 +571,7 @@ export const PhotoFrameView: React.FC<PhotoFrameViewProps> = ({
               </div>
             ))}
           </div>
-        ) : (
+        ) : slots.length === 5 ? (
           <div className="flex-1 min-h-0 min-w-0 p-2.5 grid grid-cols-6 grid-rows-2 gap-2.5 bg-white overflow-hidden">
             <div className="col-span-3 row-span-1 min-h-0 min-w-0 rounded-[6px] overflow-hidden bg-zinc-900">{renderSlot(0)}</div>
             <div className="col-span-3 row-span-1 min-h-0 min-w-0 rounded-[6px] overflow-hidden bg-zinc-900">{renderSlot(1)}</div>
@@ -579,15 +579,93 @@ export const PhotoFrameView: React.FC<PhotoFrameViewProps> = ({
             <div className="col-span-2 row-span-1 min-h-0 min-w-0 rounded-[6px] overflow-hidden bg-zinc-900">{renderSlot(3)}</div>
             <div className="col-span-2 row-span-1 min-h-0 min-w-0 rounded-[6px] overflow-hidden bg-zinc-900">{renderSlot(4)}</div>
           </div>
+        ) : (
+          /* 1..4 slots: 100% full-area Pinterest Bento tiling — ZERO empty black boxes! */
+          <div className="flex-1 min-h-0 min-w-0 p-2.5 bg-white overflow-hidden">
+            {renderBentoSlots(10, 'rounded-[6px]')}
+          </div>
         )}
       </div>
     );
   }
 
-  // 10. OPEN SPIRAL SKETCHBOOK SPREAD (Archival neutral ivory / charcoal)
+  // 10. OPEN SPIRAL SKETCHBOOK SPREAD (Archival neutral ivory / charcoal — adaptive 1..6 slots, ZERO empty holes!)
   if (variant === 'spiral-notebook') {
     const rings = 14;
-    const isDark = frameColor.toLowerCase().startsWith('#1') || frameColor.toLowerCase().startsWith('#2');
+    const isDark = isDarkHex(frameColor);
+    const leftCount = Math.ceil(slots.length / 2);
+    const rightCount = slots.length - leftCount;
+    const renderNotebookPageSlots = (startIdx: number, count: number, isRightPage: boolean) => {
+      if (count <= 0) {
+        return (
+          <div className="flex-1 min-h-0 flex items-center justify-center p-4">
+            <div
+              className={`text-center italic text-[20px] leading-relaxed opacity-70 ${isDark ? 'text-zinc-300' : 'text-stone-600'}`}
+              style={{ fontFamily: captionFont }}
+            >
+              {subCaption || 'Field notes & archive memories.'}
+            </div>
+          </div>
+        );
+      }
+      if (count === 1) {
+        return (
+          <div className={`flex flex-col ${isRightPage ? 'h-[80%]' : 'h-[84%]'} min-h-0 justify-center`}>
+            <div className={`h-[88%] min-h-0 bg-white p-2.5 shadow-lg ${isRightPage ? 'rotate-1' : '-rotate-1'} relative flex`}>
+              <FrostedTape className="-top-3 left-1/2 -translate-x-1/2 w-24 h-5" rotate={isRightPage ? 3 : -3} />
+              <div className="w-full h-full min-h-0 overflow-hidden">{renderSlot(startIdx)}</div>
+            </div>
+          </div>
+        );
+      }
+      if (count === 2) {
+        return (
+          <div className={`flex flex-col gap-4 ${isRightPage ? 'h-[80%]' : 'h-[84%]'} min-h-0 justify-center`}>
+            <div className={`h-[46%] min-h-0 bg-white p-2 shadow-lg ${isRightPage ? 'rotate-1.5' : '-rotate-1.5'} relative flex`}>
+              <FrostedTape className="-top-3 left-1/2 -translate-x-1/2 w-20 h-5" rotate={isRightPage ? -4 : -3} />
+              <div className="w-full h-full min-h-0 overflow-hidden">{renderSlot(startIdx)}</div>
+            </div>
+            <div className={`h-[46%] min-h-0 bg-white p-2 shadow-lg ${isRightPage ? '-rotate-1.5' : 'rotate-1.5'} relative flex`}>
+              <FrostedTape className="-top-3 left-1/2 -translate-x-1/2 w-20 h-5" rotate={isRightPage ? 3 : 4} />
+              <div className="w-full h-full min-h-0 overflow-hidden">{renderSlot(startIdx + 1)}</div>
+            </div>
+          </div>
+        );
+      }
+      // 3 slots on this page: Z-layout (wide + 2-up pair)
+      return isRightPage ? (
+        <div className="flex flex-col gap-3 h-[80%] min-h-0">
+          <div className="flex-1 min-h-0 grid grid-cols-2 gap-3">
+            <div className="min-h-0 min-w-0 bg-white p-1.5 shadow-lg rotate-1 relative flex">
+              <div className="w-full h-full min-h-0 overflow-hidden">{renderSlot(startIdx)}</div>
+            </div>
+            <div className="min-h-0 min-w-0 bg-white p-1.5 shadow-lg -rotate-1 relative flex">
+              <div className="w-full h-full min-h-0 overflow-hidden">{renderSlot(startIdx + 1)}</div>
+            </div>
+          </div>
+          <div className="h-[48%] min-h-0 bg-white p-2 shadow-lg rotate-1 relative flex">
+            <FrostedTape className="-top-3 left-1/2 -translate-x-1/2 w-20 h-5" rotate={4} />
+            <div className="w-full h-full min-h-0 overflow-hidden">{renderSlot(startIdx + 2)}</div>
+          </div>
+        </div>
+      ) : (
+        <div className="flex flex-col gap-3 h-[84%] min-h-0">
+          <div className="h-[48%] min-h-0 bg-white p-2 shadow-lg -rotate-1 relative flex">
+            <FrostedTape className="-top-3 left-1/2 -translate-x-1/2 w-20 h-5" rotate={-3} />
+            <div className="w-full h-full min-h-0 overflow-hidden">{renderSlot(startIdx)}</div>
+          </div>
+          <div className="flex-1 min-h-0 grid grid-cols-2 gap-3">
+            <div className="min-h-0 min-w-0 bg-white p-1.5 shadow-lg rotate-1 relative flex">
+              <div className="w-full h-full min-h-0 overflow-hidden">{renderSlot(startIdx + 1)}</div>
+            </div>
+            <div className="min-h-0 min-w-0 bg-white p-1.5 shadow-lg -rotate-1 relative flex">
+              <div className="w-full h-full min-h-0 overflow-hidden">{renderSlot(startIdx + 2)}</div>
+            </div>
+          </div>
+        </div>
+      );
+    };
+
     return (
       <div
         className="w-full h-full relative rounded-[12px] flex overflow-visible"
@@ -612,33 +690,7 @@ export const PhotoFrameView: React.FC<PhotoFrameViewProps> = ({
           >
             {subCaption || 'VOL. 04 • ARCHIVE'}
           </div>
-          {slots.length >= 6 ? (
-            <div className="flex flex-col gap-3 h-[84%] min-h-0">
-              <div className="h-[48%] min-h-0 bg-white p-2 shadow-lg -rotate-1 relative flex">
-                <FrostedTape className="-top-3 left-1/2 -translate-x-1/2 w-20 h-5" rotate={-3} />
-                <div className="w-full h-full min-h-0 overflow-hidden">{renderSlot(0)}</div>
-              </div>
-              <div className="flex-1 min-h-0 grid grid-cols-2 gap-3">
-                <div className="min-h-0 min-w-0 bg-white p-1.5 shadow-lg rotate-1 relative flex">
-                  <div className="w-full h-full min-h-0 overflow-hidden">{renderSlot(1)}</div>
-                </div>
-                <div className="min-h-0 min-w-0 bg-white p-1.5 shadow-lg -rotate-1 relative flex">
-                  <div className="w-full h-full min-h-0 overflow-hidden">{renderSlot(2)}</div>
-                </div>
-              </div>
-            </div>
-          ) : (
-            <div className="flex flex-col gap-4 h-[84%] min-h-0 justify-center">
-              <div className="h-[46%] min-h-0 bg-white p-2 shadow-lg -rotate-1.5 relative flex">
-                <FrostedTape className="-top-3 left-1/2 -translate-x-1/2 w-20 h-5" rotate={-4} />
-                <div className="w-full h-full min-h-0 overflow-hidden">{renderSlot(0)}</div>
-              </div>
-              <div className="h-[46%] min-h-0 bg-white p-2 shadow-lg rotate-1.5 relative flex">
-                <FrostedTape className="-top-3 left-1/2 -translate-x-1/2 w-20 h-5" rotate={5} />
-                <div className="w-full h-full min-h-0 overflow-hidden">{renderSlot(1)}</div>
-              </div>
-            </div>
-          )}
+          {renderNotebookPageSlots(0, leftCount, false)}
         </div>
 
         <div className="w-[24px] relative shrink-0 bg-gradient-to-r from-black/25 via-black/10 to-black/25 flex flex-col justify-around py-5 items-center z-20 pointer-events-none">
@@ -659,33 +711,7 @@ export const PhotoFrameView: React.FC<PhotoFrameViewProps> = ({
               : 'repeating-linear-gradient(to bottom, transparent, transparent 34px, rgba(80,95,120,0.16) 34px, rgba(80,95,120,0.16) 35px)',
           }}
         >
-          {slots.length >= 6 ? (
-            <div className="flex flex-col gap-3 h-[80%] min-h-0">
-              <div className="flex-1 min-h-0 grid grid-cols-2 gap-3">
-                <div className="min-h-0 min-w-0 bg-white p-1.5 shadow-lg rotate-1 relative flex">
-                  <div className="w-full h-full min-h-0 overflow-hidden">{renderSlot(3)}</div>
-                </div>
-                <div className="min-h-0 min-w-0 bg-white p-1.5 shadow-lg -rotate-1 relative flex">
-                  <div className="w-full h-full min-h-0 overflow-hidden">{renderSlot(4)}</div>
-                </div>
-              </div>
-              <div className="h-[48%] min-h-0 bg-white p-2 shadow-lg rotate-1 relative flex">
-                <FrostedTape className="-top-3 left-1/2 -translate-x-1/2 w-20 h-5" rotate={4} />
-                <div className="w-full h-full min-h-0 overflow-hidden">{renderSlot(5)}</div>
-              </div>
-            </div>
-          ) : (
-            <div className="flex flex-col gap-4 h-[80%] min-h-0 justify-center">
-              <div className="h-[46%] min-h-0 bg-white p-2 shadow-lg rotate-1.5 relative flex">
-                <FrostedTape className="-top-3 left-1/2 -translate-x-1/2 w-20 h-5" rotate={-5} />
-                <div className="w-full h-full min-h-0 overflow-hidden">{renderSlot(2)}</div>
-              </div>
-              <div className="h-[46%] min-h-0 bg-white p-2 shadow-lg -rotate-1.5 relative flex">
-                <FrostedTape className="-top-3 left-1/2 -translate-x-1/2 w-20 h-5" rotate={3} />
-                <div className="w-full h-full min-h-0 overflow-hidden">{renderSlot(3)}</div>
-              </div>
-            </div>
-          )}
+          {renderNotebookPageSlots(leftCount, rightCount, true)}
           <div
             className="text-center px-3 pt-2 leading-tight truncate font-bold tracking-wide"
             style={{
@@ -795,16 +821,9 @@ export const PhotoFrameView: React.FC<PhotoFrameViewProps> = ({
               Select
             </span>
           </div>
-          <div
-            className={`flex-1 min-h-0 min-w-0 p-2 grid grid-cols-2 gap-2 overflow-hidden ${
-              slots.length >= 6 ? 'grid-rows-3' : 'grid-rows-2'
-            }`}
-          >
-            {slots.map((_, idx) => (
-              <div key={idx} className="w-full h-full min-h-0 min-w-0 rounded-[8px] overflow-hidden bg-zinc-900">
-                {renderSlot(idx)}
-              </div>
-            ))}
+          {/* 1..6 slots: 100% full-screen Bento tiling — ZERO black quadrant holes even on odd slot counts! */}
+          <div className="flex-1 min-h-0 min-w-0 p-2 overflow-hidden">
+            {renderBentoSlots(8, 'rounded-[8px]')}
           </div>
           <div className="h-7 flex items-center justify-center shrink-0">
             <div className="w-[110px] h-1 rounded-full bg-zinc-500/80" />

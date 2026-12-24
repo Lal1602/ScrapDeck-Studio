@@ -1325,7 +1325,7 @@ function drawPhotoFrameElement(
     ctx.textBaseline = 'middle';
     ctx.fillText(caption || '📁 core-memories-2026', 130, barH / 2, w - 160);
 
-    // 5-photo bento OR 6-photo 3×2 grid
+    // 5-photo bento OR 6-photo 3×2 grid OR adaptive Bento for 1..4 slots (ZERO black holes!)
     const pad = 14;
     const gap = 12;
     const gy0 = barH + pad;
@@ -1340,7 +1340,7 @@ function drawPhotoFrameElement(
         const row = Math.floor(idx / 3);
         drawSlotCover(ctx, slot, imgCache, pad + col * (colW + gap), gy0 + row * (rowH + gap), colW, rowH, globalFilter, 10);
       });
-    } else {
+    } else if (slots.length === 5) {
       const topW = (innerW - gap) / 2;
       const botW = (innerW - gap * 2) / 3;
 
@@ -1349,6 +1349,8 @@ function drawPhotoFrameElement(
       drawSlotCover(ctx, slots[2], imgCache, pad, gy0 + rowH + gap, botW, rowH, globalFilter, 10);
       drawSlotCover(ctx, slots[3], imgCache, pad + botW + gap, gy0 + rowH + gap, botW, rowH, globalFilter, 10);
       drawSlotCover(ctx, slots[4], imgCache, pad + (botW + gap) * 2, gy0 + rowH + gap, botW, rowH, globalFilter, 10);
+    } else {
+      drawAdaptiveGrid(pad, gy0, innerW, innerH, gap, 10);
     }
     ctx.restore();
     return;
@@ -1420,31 +1422,36 @@ function drawPhotoFrameElement(
     const leftW = mid - 72;
     const rightX = mid + 40;
     const rightW = w - mid - 72;
+    const leftCount = Math.ceil(slots.length / 2);
+    const rightCount = slots.length - leftCount;
 
-    if (slots.length >= 6) {
-      // Natural-ratio 6-slot Z-layout: wide top + 2 paired bottom on left, 2 paired top + wide bottom on right
-      const topH = (h - 130) * 0.48;
-      const botH = (h - 130) * 0.48;
-      const pairGap = 14;
-      const leftPairW = (leftW - pairGap) / 2;
-      const rightPairW = (rightW - pairGap) / 2;
-
-      drawBookPhoto(slots[0], leftX, 68, leftW, topH, -1.2, true);
-      drawBookPhoto(slots[1], leftX, 68 + topH + pairGap, leftPairW, botH, 1.2, false);
-      drawBookPhoto(slots[2], leftX + leftPairW + pairGap, 68 + topH + pairGap, leftPairW, botH, -1.2, false);
-
-      drawBookPhoto(slots[3], rightX, 46, rightPairW, topH, 1.2, false);
-      drawBookPhoto(slots[4], rightX + rightPairW + pairGap, 46, rightPairW, topH, -1.2, false);
-      drawBookPhoto(slots[5], rightX, 46 + topH + pairGap, rightW, botH, 1.0, true);
-    } else {
-      // Natural-ratio 4-slot layout: 2 landscape-friendly stacked photos per page (no skinny tall strips!)
-      const rowH = (h - 155) * 0.48;
-      const rowGap = 18;
-      drawBookPhoto(slots[0], leftX, 68, leftW, rowH, -1.4, true);
-      drawBookPhoto(slots[1], leftX, 68 + rowH + rowGap, leftW, rowH, 1.4, true);
-      drawBookPhoto(slots[2], rightX, 46, rightW, rowH, 1.4, true);
-      drawBookPhoto(slots[3], rightX, 46 + rowH + rowGap, rightW, rowH, -1.4, true);
-    }
+    const drawNotebookPage = (startIdx: number, count: number, px: number, pw: number, topY: number, availH: number, isRight: boolean) => {
+      if (count <= 0) return;
+      if (count === 1) {
+        drawBookPhoto(slots[startIdx], px, topY, pw, availH * 0.9, isRight ? 1.1 : -1.1, true);
+      } else if (count === 2) {
+        const rowGap = 18;
+        const rowH = (availH - rowGap) / 2;
+        drawBookPhoto(slots[startIdx], px, topY, pw, rowH, isRight ? 1.4 : -1.4, true);
+        drawBookPhoto(slots[startIdx + 1], px, topY + rowH + rowGap, pw, rowH, isRight ? -1.4 : 1.4, true);
+      } else {
+        const pairGap = 14;
+        const topH = (availH - pairGap) * 0.48;
+        const botH = (availH - pairGap) * 0.48;
+        const pairW = (pw - pairGap) / 2;
+        if (isRight) {
+          drawBookPhoto(slots[startIdx], px, topY, pairW, topH, 1.2, false);
+          drawBookPhoto(slots[startIdx + 1], px + pairW + pairGap, topY, pairW, topH, -1.2, false);
+          drawBookPhoto(slots[startIdx + 2], px, topY + topH + pairGap, pw, botH, 1.0, true);
+        } else {
+          drawBookPhoto(slots[startIdx], px, topY, pw, topH, -1.2, true);
+          drawBookPhoto(slots[startIdx + 1], px, topY + topH + pairGap, pairW, botH, 1.2, false);
+          drawBookPhoto(slots[startIdx + 2], px + pairW + pairGap, topY + topH + pairGap, pairW, botH, -1.2, false);
+        }
+      }
+    };
+    drawNotebookPage(0, leftCount, leftX, leftW, 68, h - 110, false);
+    drawNotebookPage(leftCount, rightCount, rightX, rightW, 46, h - 122, true);
 
     // Editorial caption bottom-right
     ctx.save();
@@ -1577,18 +1584,10 @@ function drawPhotoFrameElement(
     ctx.textAlign = 'right';
     ctx.fillText('Select', sx + sw - 18, sy + 34);
 
-    const rows = slots.length >= 6 ? 3 : 2;
-    const maxPhotos = rows * 2;
     const gy = sy + 52;
     const gh = sh - 84;
     const gap = 10;
-    const cw = (sw - 20 - gap) / 2;
-    const ch = (gh - gap * (rows - 1)) / rows;
-    slots.slice(0, maxPhotos).forEach((slot, idx) => {
-      const col = idx % 2;
-      const row = Math.floor(idx / 2);
-      drawSlotCover(ctx, slot, imgCache, sx + 10 + col * (cw + gap), gy + row * (ch + gap), cw, ch, globalFilter, 10);
-    });
+    drawAdaptiveGrid(sx + 10, gy, sw - 20, gh, gap, 10);
 
     ctx.fillStyle = 'rgba(255,255,255,0.45)';
     drawRoundedRect(ctx, sx + sw / 2 - 60, sy + sh - 18, 120, 6, 3);

@@ -124,13 +124,76 @@ export function countForegroundPhotoSlots(elements: SceneElement[]): number {
   return count;
 }
 
-/** Safe lower/upper bounds for manual Slot Frame calibration given slideCount */
-export function getSlotTargetBounds(slideCount: number): { min: number; max: number } {
-  const safeSlides = Math.max(1, slideCount);
+/** Safe lower/upper bounds for manual Slot Frame calibration given slideCount (or global 4..20 slide range) */
+export function getSlotTargetBounds(slideCount?: number): { min: number; max: number } {
+  if (slideCount === undefined) {
+    return { min: 4, max: 300 };
+  }
+  const safeSlides = Math.max(4, Math.min(20, Math.round(slideCount)));
   return {
     min: safeSlides,
     max: Math.min(300, Math.max(safeSlides, safeSlides * 15)),
   };
+}
+
+const naturalSlotCache = new Map<string, number[]>();
+
+/**
+ * Computes the natural foreground slot count for a theme across every slide count 4..20 (cached).
+ * Used to automatically scale slideCount down/up when the user enters a manual Slot Frame target
+ * (e.g. 129 -> 100 automatically becomes ~15–16 intact slides instead of leaving hollow frames!).
+ */
+export function getNaturalSlotsBySlideCount(
+  themeId: ThemeId,
+  aspectRatio: AspectRatio,
+  density: DensityMode
+): number[] {
+  const key = `${themeId}|${aspectRatio}|${density}`;
+  const hit = naturalSlotCache.get(key);
+  if (hit) return hit;
+
+  const table: number[] = [];
+  for (let s = 4; s <= 20; s++) {
+    const probe = generateThemeProject(themeId, s, aspectRatio, density, {
+      fillWithDemo: false,
+      fillBackgroundsWithDemo: false,
+      skipOrnaments: true,
+    });
+    table.push(countForegroundPhotoSlots(probe.elements));
+  }
+  naturalSlotCache.set(key, table);
+  return table;
+}
+
+/**
+ * Solves the optimal slideCount (4..20) whose natural template capacity best matches `targetSlots`
+ * so shrinking/growing Slot Frame adjusts the number of slides cleanly without hollow frames!
+ */
+export function solveOptimalSlideCountForTargetSlots(
+  themeId: ThemeId,
+  aspectRatio: AspectRatio,
+  density: DensityMode,
+  targetSlots: number
+): { slideCount: number; naturalSlots: number } {
+  const safeTarget = Math.max(4, Math.min(300, Math.round(targetSlots)));
+  const table = getNaturalSlotsBySlideCount(themeId, aspectRatio, density);
+
+  let bestSlide = 4;
+  let bestNat = table[0];
+  let bestDiff = Infinity;
+
+  for (let i = 0; i < table.length; i++) {
+    const s = i + 4;
+    const nat = table[i];
+    const diff = Math.abs(nat - safeTarget);
+    // On exact tie, prefer the slide count with >= targetSlots (or slightly fewer slides if closer)
+    if (diff < bestDiff || (diff === bestDiff && nat >= safeTarget && bestNat < safeTarget)) {
+      bestDiff = diff;
+      bestSlide = s;
+      bestNat = nat;
+    }
+  }
+  return { slideCount: bestSlide, naturalSlots: bestNat };
 }
 
 function getExpandableFrameCap(variant: PhotoFrameElement['variant']): number {
@@ -237,7 +300,15 @@ export function calibrateProjectForegroundSlots(
       }
     }
     const slideFrames = candidatesBySlide.get(bestSlide)!;
-    slideFrames.sort((a, b) => b.slots.length - a.slots.length);
+    // Prefer trimming pure adaptive Bento frames first before iconic device mockups (macos-window / phone-mockup)
+    const isFixedProp = (v: PhotoFrameElement['variant']) =>
+      v === 'macos-window' || v === 'phone-mockup' || v === 'spiral-notebook';
+    slideFrames.sort((a, b) => {
+      const pa = isFixedProp(a.variant) ? 1 : 0;
+      const pb = isFixedProp(b.variant) ? 1 : 0;
+      if (pa !== pb) return pa - pb;
+      return b.slots.length - a.slots.length;
+    });
     const frame = slideFrames[0];
     frame.slots.pop();
     syncFrameGridLayout(frame);
@@ -631,6 +702,7 @@ export function generateThemeProject(
     quoteMood?: QuoteMoodId;
     targetForegroundSlots?: number;
     customSlotTarget?: number;
+    skipOrnaments?: boolean;
   }
 ): CarouselProject {
   const safeSlideCount = Math.max(4, Math.min(20, Math.round(slideCount)));
@@ -866,7 +938,9 @@ export function generateThemeProject(
         });
 
   // 6. Synthesize 3-tier Sovereign Ornament Layers (Minimalist Heroic / Estetik Kaya / Maximalist Seam+Layered)
-  const finalElements = synthesizeThemeOrnaments(adaptedElements, themeId, safeSlideCount, targetH, mood);
+  const finalElements = options?.skipOrnaments
+    ? adaptedElements
+    : synthesizeThemeOrnaments(adaptedElements, themeId, safeSlideCount, targetH, mood);
 
   return {
     id: `proj-${themeId}-${Date.now()}`,

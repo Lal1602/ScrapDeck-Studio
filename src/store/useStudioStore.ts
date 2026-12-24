@@ -34,6 +34,7 @@ import {
   getSlotTargetBounds,
   SCENIC_BG_PRESETS,
   ScenicBgPresetId,
+  solveOptimalSlideCountForTargetSlots,
 } from '../templates/blueprintEngine';
 import { THEME_DEFINITIONS } from '../templates/themes';
 import { hasSynthesizedOrnamentLayers, synthesizeThemeOrnaments } from '../templates/ornamentEngine';
@@ -351,9 +352,13 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     const targetDef = THEME_DEFINITIONS[themeId];
     const useScenic = !targetDef.usesTactileCanvas && state.keepScenicBackgrounds;
     const stickyTarget = state.project.customSlotTarget;
+    const resolvedSlideCount =
+      stickyTarget !== undefined
+        ? solveOptimalSlideCountForTargetSlots(themeId, state.project.aspectRatio, state.project.density, stickyTarget).slideCount
+        : state.project.slideCount;
     const nextProject = generateThemeProject(
       themeId,
-      state.project.slideCount,
+      resolvedSlideCount,
       state.project.aspectRatio,
       state.project.density,
       {
@@ -378,9 +383,18 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       applySmartEditorialMatFallback(nextProject, state.mediaMap);
     }
 
-    set({ project: nextProject, selectedId: null, swapSource: null, cropTarget: null });
+    set({
+      project: nextProject,
+      selectedId: null,
+      swapSource: null,
+      cropTarget: null,
+      activeSlideIndex: Math.min(state.activeSlideIndex, nextProject.slideCount - 1),
+    });
     scheduleAutoSave(nextProject);
-    const slotNote = stickyTarget !== undefined ? ` (${countForegroundPhotoSlots(nextProject.elements)} slot manual dipertahankan)` : '';
+    const slotNote =
+      stickyTarget !== undefined
+        ? ` (${countForegroundPhotoSlots(nextProject.elements)} slot · ${nextProject.slideCount} slide)`
+        : '';
     state.notify(`Tema diganti ke ${targetDef.name}${slotNote}`, 'success');
   },
 
@@ -498,8 +512,21 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   setCustomSlotTarget: (target) => {
     const state = get();
     const prevProject = state.project;
-    const bounds = getSlotTargetBounds(prevProject.slideCount);
-    const safeTarget = target === null ? undefined : Math.max(bounds.min, Math.min(bounds.max, Math.round(target)));
+    const globalBounds = getSlotTargetBounds();
+    const safeTarget =
+      target === null ? undefined : Math.max(globalBounds.min, Math.min(globalBounds.max, Math.round(target)));
+
+    // Slide-Count-First Auto-Calibration: when lowering/raising Slot Frame (e.g. 129 -> 100),
+    // automatically adapt slideCount (4..20) so EVERY slide stays intact & lush with ZERO hollow frames!
+    const nextSlideCount =
+      safeTarget !== undefined
+        ? solveOptimalSlideCountForTargetSlots(
+            prevProject.themeId,
+            prevProject.aspectRatio,
+            prevProject.density,
+            safeTarget
+          ).slideCount
+        : prevProject.slideCount;
 
     state.pushHistory();
     const userPhotos = Object.values(state.mediaMap).filter((m) => !m.isDemo && !m.isCutout);
@@ -507,19 +534,21 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     const themeDef = THEME_DEFINITIONS[prevProject.themeId];
     const useScenic = !themeDef.usesTactileCanvas && state.keepScenicBackgrounds;
 
-    // Preserve user-authored drawings, manual stickers, and transparent AI PNG cutouts
+    // Preserve user-authored drawings, manual stickers, and transparent AI PNG cutouts within new slide bounds
+    const maxCanvasX = nextSlideCount * SLIDE_WIDTH;
     const preservedCustom = prevProject.elements.filter(
       (el) =>
-        el.kind === 'drawing' ||
-        el.id.startsWith('user-stk-') ||
-        (el.kind === 'cutout' &&
-          el.mediaId &&
-          (el.shapeMask === 'free' || Boolean(state.mediaMap[el.mediaId]?.isCutout)))
+        el.x < maxCanvasX &&
+        (el.kind === 'drawing' ||
+          el.id.startsWith('user-stk-') ||
+          (el.kind === 'cutout' &&
+            el.mediaId &&
+            (el.shapeMask === 'free' || Boolean(state.mediaMap[el.mediaId]?.isCutout))))
     );
 
     const nextProject = generateThemeProject(
       prevProject.themeId,
-      prevProject.slideCount,
+      nextSlideCount,
       prevProject.aspectRatio,
       prevProject.density,
       {
@@ -528,7 +557,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         scenicPreset: useScenic ? state.activeScenicPreset : undefined,
         ornamentLevel: prevProject.ornamentLevel ?? 'rich',
         quoteMood: prevProject.quoteMood ?? themeDef.defaultQuoteMood,
-        projectName: prevProject.name,
+        projectName: `${themeDef.name} (${nextSlideCount} Slide)`,
         targetForegroundSlots: safeTarget,
         customSlotTarget: safeTarget,
       }
@@ -563,17 +592,29 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     }
 
     nextProject.updatedAt = Date.now();
-    set({ project: nextProject, selectedId: null, swapSource: null, cropTarget: null });
+    set({
+      project: nextProject,
+      selectedId: null,
+      swapSource: null,
+      cropTarget: null,
+      activeSlideIndex: Math.min(state.activeSlideIndex, nextProject.slideCount - 1),
+    });
     scheduleAutoSave(nextProject);
     const finalFg = countForegroundPhotoSlots(nextProject.elements);
     if (safeTarget === undefined) {
-      state.notify(`Target Slot Frame direset ke Auto (${finalFg} slot bawaan tema)`, 'info');
+      state.notify(`Target Slot Frame direset ke Auto (${finalFg} slot · ${nextProject.slideCount} slide)`, 'info');
     } else if (hasUser) {
       const emptyLeft = Math.max(0, finalFg - filled);
       const extraNote = emptyLeft > 0 ? ` · ${emptyLeft} slot kosong siap drag-drop` : '';
-      state.notify(`Slot Frame dikalibrasi tepat ke ${finalFg} slot (${filled}/${finalFg} terisi${extraNote})`, 'success');
+      state.notify(
+        `Slot Frame diatur ke ${finalFg} slot → otomatis menjadi ${nextProject.slideCount} slide utuh (${filled}/${finalFg} terisi${extraNote})`,
+        'success'
+      );
     } else {
-      state.notify(`Slot Frame dikalibrasi tepat ke ${finalFg} slot di seluruh ${nextProject.slideCount} slide!`, 'success');
+      state.notify(
+        `Slot Frame diatur ke ${finalFg} slot → otomatis menjadi ${nextProject.slideCount} slide utuh tanpa lubang!`,
+        'success'
+      );
     }
   },
 
@@ -652,11 +693,16 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     const effectiveTarget = manualTarget !== undefined ? manualTarget : userPhotos.length;
     const nextDensity: DensityMode =
       manualTarget !== undefined ? prevProject.density : userPhotos.length > 105 ? 'maximalist' : prevProject.density;
+    const resolvedSlideCount =
+      manualTarget !== undefined
+        ? solveOptimalSlideCountForTargetSlots(prevProject.themeId, prevProject.aspectRatio, nextDensity, manualTarget)
+            .slideCount
+        : prevProject.slideCount;
 
     // Rebuild cleanly with exact 2-way calibration tuned to effectiveTarget so no photo covers another
     const working = generateThemeProject(
       prevProject.themeId,
-      prevProject.slideCount,
+      resolvedSlideCount,
       prevProject.aspectRatio,
       nextDensity,
       {
