@@ -7,6 +7,7 @@ import {
   pointsToSvgPath,
 } from '../../utils/geometry';
 import { PhotoSlotView, SlotRef } from './PhotoSlotView';
+import { isDarkHex, resolveAdaptiveBentoLayout, resolveFramePaperBg } from '../../utils/adaptiveGrid';
 
 interface PhotoFrameViewProps {
   element: PhotoFrameElement;
@@ -72,7 +73,6 @@ export const PhotoFrameView: React.FC<PhotoFrameViewProps> = ({
     caption,
     subCaption,
     captionFont = '"Space Mono", monospace',
-    gridLayout,
     tapeStyle = 'none',
     tapeColor,
     tornSeed = 777,
@@ -80,6 +80,8 @@ export const PhotoFrameView: React.FC<PhotoFrameViewProps> = ({
   } = element;
 
   const shadowCss = showShadow ? '0 22px 44px rgba(8, 10, 14, 0.38), 0 6px 14px rgba(8, 10, 14, 0.22)' : undefined;
+  const paperBgColor = resolveFramePaperBg(element);
+  const bentoCells = useMemo(() => resolveAdaptiveBentoLayout(element, mediaMap), [element, mediaMap]);
 
   // All hooks run unconditionally at the top (React Rules of Hooks)
   const tornData = useMemo(() => {
@@ -109,6 +111,7 @@ export const PhotoFrameView: React.FC<PhotoFrameViewProps> = ({
         slot={slot}
         mediaMap={mediaMap}
         globalFilter={globalFilter}
+        paperBgColor={paperBgColor}
         isSelectedSlot={isSelected && selectedSlotIndex === idx}
         isCropActive={Boolean(cropTarget && cropTarget.elementId === id && cropTarget.slotIndex === idx)}
         swapSource={swapSource}
@@ -124,6 +127,47 @@ export const PhotoFrameView: React.FC<PhotoFrameViewProps> = ({
       />
     );
   };
+
+  const renderBentoSlots = (
+    gapPx = 10,
+    cellClassName = '',
+    cellStyle?: React.CSSProperties,
+    renderBadge?: (slotIndex: number) => React.ReactNode
+  ) => (
+    <div className="relative w-full h-full min-h-0 min-w-0 overflow-hidden">
+      {bentoCells.map((cell) => {
+        const half = gapPx / 2;
+        const padLeft = cell.x > 0.001 ? half : 0;
+        const padRight = cell.x + cell.w < 0.999 ? half : 0;
+        const padTop = cell.y > 0.001 ? half : 0;
+        const padBottom = cell.y + cell.h < 0.999 ? half : 0;
+        return (
+          <div
+            key={cell.slotIndex}
+            className="absolute min-w-0 min-h-0 overflow-hidden"
+            style={{
+              left: `${cell.x * 100}%`,
+              top: `${cell.y * 100}%`,
+              width: `${cell.w * 100}%`,
+              height: `${cell.h * 100}%`,
+              paddingLeft: `${padLeft}px`,
+              paddingRight: `${padRight}px`,
+              paddingTop: `${padTop}px`,
+              paddingBottom: `${padBottom}px`,
+            }}
+          >
+            <div
+              className={`relative w-full h-full min-h-0 min-w-0 overflow-hidden ${cellClassName}`}
+              style={{ backgroundColor: paperBgColor, ...cellStyle }}
+            >
+              {renderSlot(cell.slotIndex)}
+              {renderBadge?.(cell.slotIndex)}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
 
   const renderTape = () => {
     if (tapeStyle === 'top-center') {
@@ -178,8 +222,9 @@ export const PhotoFrameView: React.FC<PhotoFrameViewProps> = ({
     );
   }
 
-  // 2. TORN PAPER PHOTO (Crisp tactile rip border)
+  // 2. TORN PAPER PHOTO (Crisp tactile rip border — supports solo ripped print OR Pinterest Asymmetric Bento zine sheet!)
   if (variant === 'torn-photo' && tornData) {
+    const count = slots.length;
     return (
       <div
         className="w-full h-full relative"
@@ -196,7 +241,13 @@ export const PhotoFrameView: React.FC<PhotoFrameViewProps> = ({
           }}
         />
         <div className="absolute inset-0" style={{ clipPath: tornData.innerClip }}>
-          {renderSlot(0)}
+          {count > 1 ? (
+            <div className="w-full h-full p-2.5" style={{ backgroundColor: paperBgColor }}>
+              {renderBentoSlots(8)}
+            </div>
+          ) : (
+            renderSlot(0)
+          )}
         </div>
         <svg className="absolute inset-0 w-full h-full pointer-events-none" viewBox={`0 0 ${width} ${height}`}>
           <path d={tornData.outerPath} fill="none" stroke="rgba(0,0,0,0.08)" strokeWidth="2" />
@@ -361,11 +412,8 @@ export const PhotoFrameView: React.FC<PhotoFrameViewProps> = ({
     );
   }
 
-  // 6. MINI-GRID (Sleek editorial thin-framed multi-photo stack)
+  // 6. MINI-GRID (Sleek editorial thin-framed Pinterest Asymmetric Bento multi-photo frame)
   if (variant === 'mini-grid') {
-    const isVerticalStrip = gridLayout === '1x4' || gridLayout === '1x3';
-    const cols = isVerticalStrip ? 1 : 2;
-    const rows = gridLayout === '1x4' ? 4 : gridLayout === '1x3' ? 3 : gridLayout === '2x3' ? 3 : 2;
     const pad = 12;
     const headerH = caption ? 34 : 0;
     const isDark = frameColor.toLowerCase().startsWith('#1') || frameColor.toLowerCase().startsWith('#2');
@@ -394,18 +442,8 @@ export const PhotoFrameView: React.FC<PhotoFrameViewProps> = ({
             <span style={{ color: accentColor }}>•</span>
           </div>
         )}
-        <div
-          className="flex-1 min-h-0 min-w-0 grid gap-2.5 overflow-hidden"
-          style={{
-            gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`,
-            gridTemplateRows: `repeat(${rows}, minmax(0, 1fr))`,
-          }}
-        >
-          {slots.map((_, idx) => (
-            <div key={idx} className="w-full h-full min-h-0 min-w-0 overflow-hidden rounded-[2px] bg-zinc-900">
-              {renderSlot(idx)}
-            </div>
-          ))}
+        <div className="flex-1 min-h-0 min-w-0 overflow-hidden">
+          {renderBentoSlots(10, 'rounded-[2px]')}
         </div>
       </div>
     );
@@ -663,8 +701,44 @@ export const PhotoFrameView: React.FC<PhotoFrameViewProps> = ({
     );
   }
 
-  // 11. EDITORIAL ARCHIVE POSTCARD
+  // 11. EDITORIAL ARCHIVE POSTCARD (Smart Auto-Flip: Horizontal Left/Right OR Vertical Bookplate Top/Bottom!)
   if (variant === 'postcard') {
+    const isVerticalBookplate = width < height * 1.05;
+    if (isVerticalBookplate) {
+      return (
+        <div
+          className="w-full h-full rounded-[4px] p-4 flex flex-col gap-3.5 border border-stone-400/50"
+          style={{
+            backgroundColor: frameColor,
+            boxShadow: shadowCss,
+          }}
+        >
+          <div className="w-full h-[64%] min-h-0 rounded-[2px] overflow-hidden" style={{ backgroundColor: paperBgColor }}>
+            {renderSlot(0)}
+          </div>
+          <div className="flex-1 min-h-0 flex items-center justify-between gap-3 border-t border-dashed border-stone-400/70 pt-3">
+            <div className="flex-1 min-w-0 flex flex-col justify-between h-full">
+              <div
+                className="text-[14px] font-bold tracking-[0.2em] uppercase truncate"
+                style={{ color: accentColor, fontFamily: '"Space Mono", monospace' }}
+              >
+                {caption || 'POSTCARD'}
+              </div>
+              <div
+                className="text-[19px] leading-[1.35] text-stone-800 my-auto font-medium line-clamp-3"
+                style={{ fontFamily: captionFont }}
+              >
+                {subCaption || 'recap singkat dari perjalanan minggu ini.'}
+              </div>
+            </div>
+            <div className="w-12 h-14 border border-dashed border-stone-400 flex items-center justify-center text-[10px] font-bold text-stone-400 shrink-0">
+              STAMP
+            </div>
+          </div>
+        </div>
+      );
+    }
+
     return (
       <div
         className="w-full h-full rounded-[4px] p-4 flex gap-4 border border-stone-400/50"
@@ -673,7 +747,9 @@ export const PhotoFrameView: React.FC<PhotoFrameViewProps> = ({
           boxShadow: shadowCss,
         }}
       >
-        <div className="w-[56%] h-full rounded-[2px] overflow-hidden bg-zinc-900">{renderSlot(0)}</div>
+        <div className="w-[56%] h-full rounded-[2px] overflow-hidden" style={{ backgroundColor: paperBgColor }}>
+          {renderSlot(0)}
+        </div>
         <div className="flex-1 min-w-0 flex flex-col justify-between border-l border-dashed border-stone-400/70 pl-4 py-1">
           <div className="flex items-start justify-between gap-2">
             <div
@@ -817,7 +893,482 @@ export const PhotoFrameView: React.FC<PhotoFrameViewProps> = ({
     );
   }
 
-  // 15. CLEAN EDITORIAL BORDERED PHOTO CARD (Ref 5 Snapcore crisp thin white border!)
+  // 15. V7 MUSEUM PASSE-PARTOUT MAT (Atelier Monolith Gallery exclusive — supports 1..3 Bento plates!)
+  if (variant === 'museum-mat') {
+    const isDark = isDarkHex(frameColor || '#f4efe6');
+    const padX = Math.max(24, Math.round(width * 0.085));
+    const padTop = Math.max(24, Math.round(height * 0.08));
+    const padBottom = Math.max(46, Math.round(height * 0.135));
+    return (
+      <div
+        className="w-full h-full relative flex flex-col border"
+        style={{
+          backgroundColor: frameColor || '#f4efe6',
+          borderColor: isDark ? 'rgba(204,169,103,0.38)' : 'rgba(120,108,92,0.28)',
+          padding: `${padTop}px ${padX}px ${padBottom}px ${padX}px`,
+          boxShadow: showShadow ? '0 22px 46px rgba(20, 18, 15, 0.28), 0 4px 10px rgba(20, 18, 15, 0.16)' : undefined,
+        }}
+      >
+        <div className="flex-1 min-h-0 min-w-0 overflow-hidden">
+          {renderBentoSlots(14, 'ring-1 ring-inset shadow-inner', {
+            boxShadow: isDark ? 'inset 0 0 0 1.5px rgba(204,169,103,0.42)' : 'inset 0 0 0 2px rgba(166,135,84,0.35)',
+          })}
+        </div>
+        <div
+          className="absolute bottom-0 left-0 right-0 flex items-center justify-between px-7 uppercase tracking-[0.26em] pointer-events-none"
+          style={{
+            height: `${padBottom}px`,
+            fontFamily: '"IBM Plex Mono", monospace',
+            fontSize: '13px',
+            color: isDark ? '#f0e7d6' : '#5c554c',
+          }}
+        >
+          <span className="truncate font-semibold">{caption || 'PLATE I'}</span>
+          <span style={{ color: accentColor || (isDark ? '#cca967' : '#a68754') }}>{subCaption || 'ARCHIVAL'}</span>
+        </div>
+      </div>
+    );
+  }
+
+  // 16. V7 ARCHITECTURAL ARCH NICHE (Atelier Monolith Gallery exclusive!)
+  if (variant === 'arch-niche') {
+    const isDark = isDarkHex(frameColor || '#f2ece2');
+    const pad = Math.max(18, Math.round(width * 0.055));
+    return (
+      <div
+        className="w-full h-full relative flex flex-col border"
+        style={{
+          backgroundColor: frameColor || '#f2ece2',
+          borderColor: isDark ? 'rgba(204,169,103,0.44)' : 'rgba(120,108,92,0.3)',
+          borderRadius: `${Math.round(width * 0.5)}px ${Math.round(width * 0.5)}px 4px 4px`,
+          padding: `${pad}px ${pad}px ${Math.max(44, Math.round(height * 0.1))}px ${pad}px`,
+          boxShadow: showShadow ? '0 24px 44px rgba(18, 16, 13, 0.28)' : undefined,
+        }}
+      >
+        <div
+          className="flex-1 min-h-0 min-w-0 overflow-hidden bg-zinc-900 border"
+          style={{
+            borderColor: accentColor || (isDark ? '#cca967' : '#a68754'),
+            borderRadius: `${Math.round(width * 0.45)}px ${Math.round(width * 0.45)}px 2px 2px`,
+          }}
+        >
+          {renderSlot(0)}
+        </div>
+        {caption && (
+          <div
+            className="absolute bottom-0 left-0 right-0 flex items-center justify-center uppercase tracking-[0.28em] pointer-events-none truncate px-4"
+            style={{
+              height: `${Math.max(44, Math.round(height * 0.1))}px`,
+              fontFamily: '"Cormorant Garamond", Georgia, serif',
+              fontSize: '20px',
+              fontWeight: 600,
+              color: isDark ? '#f0e7d6' : '#26231e',
+            }}
+          >
+            {caption}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // 17. V7 EXHIBITION FOLIO MULTI-PLATE (Atelier Monolith Gallery exclusive — 2..6 Pinterest Bento plates!)
+  if (variant === 'folio-plate') {
+    const isDark = isDarkHex(frameColor || '#f5f0e7');
+    const count = slots.length;
+    return (
+      <div
+        className="w-full h-full relative flex flex-col p-6 border"
+        style={{
+          backgroundColor: frameColor || '#f5f0e7',
+          borderColor: isDark ? 'rgba(204,169,103,0.36)' : 'rgba(92,85,76,0.24)',
+          boxShadow: showShadow ? '0 20px 42px rgba(20, 18, 15, 0.25)' : undefined,
+        }}
+      >
+        <div
+          className="flex items-center justify-between pb-3 mb-4 border-b shrink-0"
+          style={{
+            borderColor: accentColor || (isDark ? '#cca967' : '#a68754'),
+            color: isDark ? '#f0e7d6' : '#2c2924',
+            fontFamily: '"IBM Plex Mono", monospace',
+          }}
+        >
+          <span className="text-[13px] font-semibold uppercase tracking-[0.24em] truncate">
+            {caption || 'EXHIBITION FOLIO'}
+          </span>
+          <span className="text-[12px] opacity-75 shrink-0">{subCaption || `PLATES 01–0${count}`}</span>
+        </div>
+        <div className="flex-1 min-h-0 min-w-0 overflow-hidden">
+          {renderBentoSlots(16, isDark ? 'border border-white/10' : 'border border-black/10')}
+        </div>
+      </div>
+    );
+  }
+
+  // 18. V7 HERBARIUM SPECIMEN MOUNT (Botanical Field Herbarium exclusive — 1..6 Pinterest Bento specimens!)
+  if (variant === 'specimen-mount') {
+    const isDark = isDarkHex(frameColor || '#f5f0e3');
+    return (
+      <div
+        className="w-full h-full relative flex flex-col p-5 border"
+        style={{
+          backgroundColor: frameColor || '#f5f0e3',
+          borderColor: isDark ? 'rgba(212, 222, 199, 0.28)' : 'rgba(87, 83, 78, 0.30)',
+          boxShadow: showShadow ? '0 16px 34px rgba(24, 32, 24, 0.24)' : undefined,
+          backgroundImage: isDark
+            ? 'radial-gradient(rgba(242,236,221,0.06) 1px, transparent 1px)'
+            : 'radial-gradient(rgba(82,72,56,0.06) 1px, transparent 1px)',
+          backgroundSize: '12px 12px',
+        }}
+      >
+        {/* Crossed archival linen tape holding specimen corners */}
+        <FrostedTape color={tapeColor || (isDark ? 'rgba(212, 222, 199, 0.52)' : 'rgba(222, 211, 190, 0.78)')} className="-top-3 left-8 w-[84px] h-[22px]" rotate={-14} />
+        <FrostedTape color={tapeColor || (isDark ? 'rgba(212, 222, 199, 0.52)' : 'rgba(222, 211, 190, 0.78)')} className="-bottom-3 right-8 w-[84px] h-[22px]" rotate={-12} />
+
+        <div
+          className="flex-1 min-h-0 min-w-0 overflow-hidden p-1.5 border"
+          style={{ borderColor: isDark ? 'rgba(212, 222, 199, 0.24)' : 'rgba(120, 113, 108, 0.25)' }}
+        >
+          {renderBentoSlots(14)}
+        </div>
+
+        <div
+          className="pt-2.5 flex items-center justify-between text-[12px] tracking-[0.2em] uppercase shrink-0"
+          style={{ fontFamily: '"Courier Prime", monospace', color: accentColor || (isDark ? '#d4dec7' : '#2f4538') }}
+        >
+          <span className="font-bold truncate">{caption || 'SPECIMEN NO. 01'}</span>
+          <span className="opacity-80 shrink-0">{subCaption || 'FIELD ARCHIVE'}</span>
+        </div>
+      </div>
+    );
+  }
+
+  // 19. V7 PRESSED COTTON RAG FRAME (Botanical Field Herbarium exclusive — 1..2 Pinterest Bento slots!)
+  if (variant === 'pressed-frame') {
+    const isDark = isDarkHex(frameColor || '#f7f2e7');
+    return (
+      <div
+        className="w-full h-full relative flex flex-col p-6 border"
+        style={{
+          backgroundColor: frameColor || '#f7f2e7',
+          borderColor: isDark ? 'rgba(212, 222, 199, 0.30)' : 'rgba(120, 113, 108, 0.35)',
+          boxShadow: showShadow ? '0 18px 34px rgba(24, 32, 24, 0.26)' : undefined,
+        }}
+      >
+        <div
+          className="flex items-center justify-between pb-2 mb-2 text-[11px] uppercase tracking-[0.22em] shrink-0"
+          style={{ fontFamily: '"Courier Prime", monospace', color: accentColor || (isDark ? '#d4dec7' : '#2f4538') }}
+        >
+          <span className="font-bold truncate">{caption || 'PRESSED FOLIO'}</span>
+          <span className="opacity-80 shrink-0">{subCaption || 'N 07° · E 112°'}</span>
+        </div>
+        <div
+          className="flex-1 min-h-0 min-w-0 p-2 border overflow-hidden"
+          style={{
+            borderColor: isDark ? 'rgba(212, 222, 199, 0.26)' : 'rgba(120, 113, 108, 0.30)',
+            backgroundColor: isDark ? 'rgba(255, 255, 255, 0.03)' : 'rgba(0, 0, 0, 0.02)',
+          }}
+        >
+          {renderBentoSlots(10)}
+        </div>
+      </div>
+    );
+  }
+
+  // 20. V7 WAX-SEAL FIELD CARD (Smart Auto-Flip: Horizontal Split OR Vertical Bookplate — NEVER 1 word per line!)
+  if (variant === 'wax-seal-card') {
+    const isDark = isDarkHex(frameColor || '#f4eee0');
+    const bodyInk = isDark ? '#f2ecdd' : '#292524';
+    const borderInk = isDark ? 'rgba(212, 222, 199, 0.28)' : 'rgba(120, 113, 108, 0.32)';
+    const isVerticalBookplate = width < height * 1.05;
+    if (isVerticalBookplate) {
+      return (
+        <div
+          className="w-full h-full relative flex flex-col gap-3.5 p-5 border"
+          style={{
+            backgroundColor: frameColor || '#f4eee0',
+            borderColor: borderInk,
+            boxShadow: showShadow ? '0 18px 36px rgba(32, 36, 28, 0.24)' : undefined,
+          }}
+        >
+          <div className="w-full h-[63%] min-h-0 min-w-0 overflow-hidden border" style={{ backgroundColor: paperBgColor, borderColor: borderInk }}>
+            {renderSlot(0)}
+          </div>
+          <div className="flex-1 min-h-0 flex items-center justify-between gap-3 pt-2.5 border-t" style={{ borderColor: borderInk }}>
+            <div className="flex-1 min-w-0 flex flex-col justify-between h-full">
+              <div
+                className="text-[12px] font-bold uppercase tracking-[0.2em] truncate"
+                style={{ fontFamily: '"Courier Prime", monospace', color: accentColor || (isDark ? '#d4dec7' : '#2f4538') }}
+              >
+                {caption || 'FIELD NOTE'}
+              </div>
+              <div
+                className="text-[18px] italic leading-[1.36] my-auto line-clamp-3"
+                style={{ fontFamily: '"Fraunces", "Newsreader", Georgia, serif', color: bodyInk }}
+              >
+                {subCaption || 'Collected in quiet afternoon light.'}
+              </div>
+            </div>
+            <div
+              className="w-13 h-13 rounded-full flex items-center justify-center text-[10px] font-bold tracking-widest text-[#f5f0e3] shadow-md border-2 border-black/15 shrink-0 self-end"
+              style={{
+                background: `radial-gradient(circle at 35% 35%, ${accentColor || '#9e422f'}, #5a2c20)`,
+                fontFamily: '"Courier Prime", monospace',
+              }}
+            >
+              2026
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    return (
+      <div
+        className="w-full h-full relative flex gap-4 p-5 border"
+        style={{
+          backgroundColor: frameColor || '#f4eee0',
+          borderColor: borderInk,
+          boxShadow: showShadow ? '0 18px 36px rgba(32, 36, 28, 0.24)' : undefined,
+        }}
+      >
+        <div className="w-[58%] h-full min-h-0 min-w-0 overflow-hidden border" style={{ backgroundColor: paperBgColor, borderColor: borderInk }}>
+          {renderSlot(0)}
+        </div>
+        <div className="flex-1 min-w-0 flex flex-col justify-between py-1 pl-2 border-l" style={{ borderColor: borderInk }}>
+          <div
+            className="text-[13px] font-bold uppercase tracking-[0.2em] truncate"
+            style={{ fontFamily: '"Courier Prime", monospace', color: accentColor || (isDark ? '#d4dec7' : '#2f4538') }}
+          >
+            {caption || 'FIELD NOTE'}
+          </div>
+          <div
+            className="text-[20px] italic leading-[1.38] my-auto"
+            style={{ fontFamily: '"Fraunces", "Newsreader", Georgia, serif', color: bodyInk }}
+          >
+            {subCaption || 'Collected in quiet afternoon light.'}
+          </div>
+          <div className="flex items-center justify-end pt-1">
+            {/* Sculpted Terracotta Wax Seal */}
+            <div
+              className="w-14 h-14 rounded-full flex items-center justify-center text-[10px] font-bold tracking-widest text-[#f5f0e3] shadow-md border-2 border-black/15"
+              style={{
+                background: `radial-gradient(circle at 35% 35%, ${accentColor || '#9e422f'}, #5a2c20)`,
+                fontFamily: '"Courier Prime", monospace',
+              }}
+            >
+              2026
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // 21. V7 RISOGRAPH OFFSET DUOTONE FRAME (Tokyo Risograph Press exclusive — 1..6 Pinterest Bento slots!)
+  if (variant === 'riso-duotone-frame') {
+    return (
+      <div className="w-full h-full relative">
+        {/* Offset misregistered risograph ink plate behind frame */}
+        <div
+          className="pointer-events-none absolute inset-0 translate-x-[10px] translate-y-[10px]"
+          style={{ backgroundColor: accentColor || '#1e3a6d', opacity: 0.78 }}
+        />
+        <div
+          className="relative w-full h-full flex flex-col p-4 border-[2.5px]"
+          style={{
+            backgroundColor: frameColor || '#f6f0e4',
+            borderColor: '#1e3a6d',
+          }}
+        >
+          {/* Print registration crop marks */}
+          <span className="pointer-events-none absolute -top-3 -left-3 text-[18px] font-mono font-bold leading-none" style={{ color: accentColor || '#d94832' }}>+</span>
+          <span className="pointer-events-none absolute -bottom-3 -right-3 text-[18px] font-mono font-bold leading-none" style={{ color: '#1e3a6d' }}>+</span>
+
+          <div className="flex-1 min-h-0 min-w-0 overflow-hidden">
+            {renderBentoSlots(10)}
+          </div>
+
+          <div
+            className="pt-2 flex items-center justify-between text-[12px] font-bold uppercase tracking-[0.2em] shrink-0"
+            style={{ fontFamily: '"JetBrains Mono", monospace', color: '#1e3a6d' }}
+          >
+            <span className="truncate">{caption || 'RISO PRESS'}</span>
+            <span style={{ color: accentColor || '#d94832' }}>{subCaption || 'INK 01/02'}</span>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // 22. V7 JAPANESE OBI BOOK-BAND CARD (Tokyo Risograph Press exclusive — 1..2 Pinterest Bento slots!)
+  if (variant === 'obi-strip-card') {
+    return (
+      <div
+        className="w-full h-full relative flex overflow-hidden border-[2px]"
+        style={{
+          backgroundColor: frameColor || '#f6f0e4',
+          borderColor: '#1e3a6d',
+          boxShadow: showShadow ? '10px 12px 0px rgba(30, 58, 109, 0.24)' : undefined,
+        }}
+      >
+        {/* Left Vertical Obi Strip */}
+        <div
+          className="w-[62px] shrink-0 py-4 px-1 flex flex-col items-center justify-between text-[#f6f0e4]"
+          style={{ backgroundColor: accentColor || '#d94832' }}
+        >
+          <span className="text-[11px] font-mono font-bold tracking-widest">NO.20</span>
+          <div
+            className="text-[17px] font-extrabold uppercase tracking-[0.22em] whitespace-nowrap"
+            style={{
+              writingMode: 'vertical-rl',
+              textOrientation: 'mixed',
+              fontFamily: '"Bricolage Grotesque", sans-serif',
+            }}
+          >
+            {caption || 'TOKYO PRESS'}
+          </div>
+          <span className="w-3 h-3 rounded-full bg-[#f6f0e4]/85" />
+        </div>
+        <div className="flex-1 min-h-0 min-w-0 p-3 overflow-hidden">
+          {renderBentoSlots(10)}
+        </div>
+      </div>
+    );
+  }
+
+  // 23. V7 EDITORIAL CONTACT LOUPE SHEET (Tokyo Risograph Press exclusive — 4..6 Pinterest Bento slots!)
+  if (variant === 'contact-loupe') {
+    const count = slots.length;
+    return (
+      <div
+        className="w-full h-full relative flex flex-col p-4 border-2"
+        style={{
+          backgroundColor: frameColor || '#1d355e',
+          borderColor: '#1e3a6d',
+          boxShadow: showShadow ? '0 18px 34px rgba(18, 28, 48, 0.34)' : undefined,
+        }}
+      >
+        <div
+          className="flex items-center justify-between pb-2.5 text-[12px] font-bold uppercase tracking-[0.24em] text-[#f6f0e4] shrink-0"
+          style={{ fontFamily: '"JetBrains Mono", monospace' }}
+        >
+          <span className="truncate">{caption || 'CONTACT SHEET · PRESS'}</span>
+          <span style={{ color: accentColor || '#e8a838' }}>{subCaption || `01—0${count}`}</span>
+        </div>
+        <div className="flex-1 min-h-0 min-w-0 overflow-hidden">
+          {renderBentoSlots(10, '', { backgroundColor: '#09090b' }, (idx) => (
+            <span className="pointer-events-none absolute bottom-1 right-1.5 px-1 bg-[#1d355e]/80 text-[10px] font-mono font-bold text-[#e8a838]">
+              {String(idx + 1).padStart(2, '0')}
+            </span>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  // 24. V7 ARCHITECTURAL BLUEPRINT FRAME (Swiss Architectural Grid exclusive — 1..2 Pinterest Bento slots!)
+  if (variant === 'blueprint-frame') {
+    const isDark = isDarkHex(frameColor || '#f0eee8');
+    return (
+      <div
+        className="w-full h-full relative flex flex-col p-4 border"
+        style={{
+          backgroundColor: frameColor || '#f0eee8',
+          borderColor: isDark ? 'rgba(240,238,232,0.35)' : 'rgba(24,25,28,0.45)',
+          boxShadow: showShadow ? '0 14px 28px rgba(0, 0, 0, 0.16)' : undefined,
+        }}
+      >
+        {/* Top technical coordinate header */}
+        <div
+          className="flex items-center justify-between pb-2 mb-2 border-b text-[11px] font-bold uppercase tracking-[0.2em] shrink-0"
+          style={{
+            borderColor: isDark ? 'rgba(240,238,232,0.25)' : 'rgba(24,25,28,0.28)',
+            color: isDark ? '#efede7' : '#18191c',
+            fontFamily: '"IBM Plex Mono", monospace',
+          }}
+        >
+          <span style={{ color: accentColor || (isDark ? '#ff5b4d' : '#d12c20') }}>+ {caption || 'FIG. 01'}</span>
+          <span className="opacity-80">{subCaption || `${width}×${height}MM`}</span>
+        </div>
+
+        <div className="flex-1 min-h-0 min-w-0 overflow-hidden">
+          {renderBentoSlots(10)}
+        </div>
+      </div>
+    );
+  }
+
+  // 25. V7 SWISS CONSTRUCTIVIST GRID MODULE (Swiss Architectural Grid exclusive — 1..6 Pinterest Bento slots!)
+  if (variant === 'swiss-module') {
+    const isDark = isDarkHex(frameColor || '#f0eee8');
+    return (
+      <div
+        className="w-full h-full relative flex flex-col border-t-[6px] border-x border-b p-3.5"
+        style={{
+          backgroundColor: frameColor || '#f0eee8',
+          borderTopColor: accentColor || (isDark ? '#ff5b4d' : '#d12c20'),
+          borderColor: isDark ? 'rgba(240,238,232,0.28)' : 'rgba(24,25,28,0.22)',
+          boxShadow: showShadow ? '0 16px 30px rgba(0, 0, 0, 0.16)' : undefined,
+        }}
+      >
+        <div
+          className="flex items-center justify-between pb-2.5 shrink-0"
+          style={{ color: isDark ? '#efede7' : '#18191c' }}
+        >
+          <span
+            className="text-[18px] font-extrabold uppercase tracking-[0.06em] truncate"
+            style={{ fontFamily: '"Big Shoulders Display", sans-serif' }}
+          >
+            {caption || 'MODULAR PLATE'}
+          </span>
+          <span
+            className="text-[11px] font-bold uppercase tracking-widest shrink-0"
+            style={{ fontFamily: '"IBM Plex Mono", monospace', color: accentColor || (isDark ? '#ff5b4d' : '#d12c20') }}
+          >
+            {subCaption || 'GRID 5:7'}
+          </span>
+        </div>
+        <div className="flex-1 min-h-0 min-w-0 overflow-hidden">
+          {renderBentoSlots(8)}
+        </div>
+      </div>
+    );
+  }
+
+  // 26. V7 SWISS INDEX FOLIO WITH OVERSIZED TABULAR NUMERAL (Swiss Architectural Grid exclusive — 1..4 Pinterest Bento slots!)
+  if (variant === 'index-folio') {
+    const isDark = isDarkHex(frameColor || '#f2f0ea');
+    return (
+      <div
+        className="w-full h-full relative flex flex-col p-3 border"
+        style={{
+          backgroundColor: frameColor || '#f2f0ea',
+          borderColor: isDark ? 'rgba(240,238,232,0.34)' : 'rgba(24,25,28,0.32)',
+          boxShadow: showShadow ? '0 16px 32px rgba(0, 0, 0, 0.16)' : undefined,
+        }}
+      >
+        {/* Oversized Swiss tabular numeral deliberately crossing top-left frame corner! */}
+        <div
+          className="pointer-events-none absolute -top-9 -left-4 z-20 px-2.5 py-0.5 font-black leading-none shadow-md"
+          style={{
+            backgroundColor: accentColor || '#d12c20',
+            color: '#f5f3ee',
+            fontFamily: '"Big Shoulders Display", sans-serif',
+            fontSize: '54px',
+            fontVariantNumeric: 'tabular-nums',
+          }}
+        >
+          {caption || '01'}
+        </div>
+        <div className="flex-1 min-h-0 min-w-0 overflow-hidden">
+          {renderBentoSlots(8)}
+        </div>
+      </div>
+    );
+  }
+
+  // 27. CLEAN EDITORIAL BORDERED PHOTO CARD (Ref 5 Snapcore crisp thin white border!)
   return (
     <div
       className="w-full h-full rounded-[6px] overflow-hidden border-[6px]"

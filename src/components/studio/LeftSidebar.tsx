@@ -1,18 +1,22 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
+  CheckSquare,
   Eraser,
+  Expand,
   Frame,
   ImagePlus,
   Loader2,
   Maximize2,
   Palette,
+  Quote,
   RotateCcw,
   RotateCw,
   ScanEye,
   Scissors,
   Shuffle,
   Sparkles,
+  Square,
   Sticker,
   Trash2,
   Type,
@@ -21,12 +25,26 @@ import {
 } from 'lucide-react';
 import { LeftTab, useStudioStore } from '../../store/useStudioStore';
 import { THEME_LIST } from '../../templates/themes';
+import { QUOTE_MOOD_LIST } from '../../data/quotes';
 import { PhotoFrameVariant, StickerVariant, TextVariant, WidgetVariant } from '../../types/scene';
 import { runAiBackgroundRemoval } from '../../utils/aiCutout';
+import { extractFilesFromDataTransfer, UNIVERSAL_IMAGE_ACCEPT } from '../../utils/imageImport';
 
 const FRAME_ITEMS: Array<{ variant: PhotoFrameVariant; label: string; badge: string }> = [
+  { variant: 'museum-mat', label: 'Museum Mat Galeri', badge: '1 foto' },
+  { variant: 'arch-niche', label: 'Arch Niche Klasik', badge: '1 foto' },
+  { variant: 'folio-plate', label: 'Folio Plate Monolith', badge: '2 foto' },
+  { variant: 'specimen-mount', label: 'Herbarium Specimen', badge: '1 foto' },
+  { variant: 'pressed-frame', label: 'Pressed Linen Frame', badge: '1–2 foto' },
+  { variant: 'wax-seal-card', label: 'Wax Seal Ledger', badge: '1 foto' },
+  { variant: 'riso-duotone-frame', label: 'Risograph Ink Print', badge: '1 foto' },
+  { variant: 'obi-strip-card', label: 'Tokyo Obi Strip', badge: '1 foto' },
+  { variant: 'contact-loupe', label: '35mm Contact Sheet', badge: '4 foto' },
+  { variant: 'blueprint-frame', label: 'Swiss Blueprint', badge: '1 foto' },
+  { variant: 'swiss-module', label: 'Swiss Modular Grid', badge: '2–4 foto' },
+  { variant: 'index-folio', label: 'Swiss Index Folio', badge: '1 foto' },
   { variant: 'polaroid', label: 'Polaroid + Tape', badge: '1 foto' },
-  { variant: 'torn-photo', label: 'Foto Kertas Sobek', badge: '1 foto' },
+  { variant: 'torn-photo', label: 'Foto Kertas Sobek', badge: '1–6 foto' },
   { variant: 'mini-grid', label: 'Mini-Grid 2×2', badge: '4 foto' },
   { variant: 'photobooth', label: 'Photobooth 4-Cut', badge: '4 foto' },
   { variant: 'filmstrip', label: '35mm Filmstrip', badge: '4 foto' },
@@ -43,6 +61,13 @@ const FRAME_ITEMS: Array<{ variant: PhotoFrameVariant; label: string; badge: str
 ];
 
 const WIDGET_ITEMS: Array<{ variant: WidgetVariant; label: string; desc: string }> = [
+  { variant: 'gallery-placard', label: 'Plakat Galeri Museum', desc: 'Label kurasi kuningan & serif' },
+  { variant: 'specimen-label', label: 'Kartu Herbarium', desc: 'Tag klasifikasi botani & tanggal' },
+  { variant: 'field-compass', label: 'Kompas Lapangan', desc: 'Dial koordinat & arah mata angin' },
+  { variant: 'riso-stamp', label: 'Stempel Risograph', desc: 'Cap tinta Jepang merah/indigo' },
+  { variant: 'vertical-obi', label: 'Pita Obi Vertikal', desc: 'Strip majalah Tokyo vertikal' },
+  { variant: 'drafting-scale', label: 'Skala Arsitek Swiss', desc: 'Penggaris teknis mm/ratio' },
+  { variant: 'spec-table', label: 'Tabel Spesifikasi Grid', desc: 'Metadata indeks Swiss brutalist' },
   { variant: 'book-quote', label: 'Sobekan Kutipan Buku', desc: 'Kertas robek vintage + quote' },
   { variant: 'starburst-badge', label: 'Badge Kertas Starburst', desc: 'Potongan bintang bergerigi' },
   { variant: 'micro-callout', label: 'Micro-Caption + Panah', desc: 'Label kecil + panah tunjuk' },
@@ -57,6 +82,9 @@ const WIDGET_ITEMS: Array<{ variant: WidgetVariant; label: string; desc: string 
 ];
 
 const TEXT_ITEMS: Array<{ variant: TextVariant; label: string; sample: string }> = [
+  { variant: 'editorial-pullquote', label: 'Pull-Quote Editorial', sample: '“moments we kept.”' },
+  { variant: 'editorial-numeral', label: 'Angka Editorial Besar', sample: '01 · XXIV' },
+  { variant: 'vertical-margin', label: 'Teks Margin Vertikal', sample: 'ARCHIVE · EDITION' },
   { variant: 'curved-arch', label: 'Teks Lengkung Arch', sample: 'UNTIL WE MEET...' },
   { variant: 'hollow-chalk', label: 'Huruf Kapur Hollow', sample: 'GET BUSY LIVING' },
   { variant: 'outlined-bubble', label: 'Street Display Bold', sample: 'ONE DAY FUN' },
@@ -64,6 +92,31 @@ const TEXT_ITEMS: Array<{ variant: TextVariant; label: string; sample: string }>
   { variant: 'standard', label: 'Headline Editorial', sample: 'CORE MEMO' },
   { variant: 'highlighter', label: 'Street Dark Strip', sample: 'OUTSIDE · 16:40' },
   { variant: 'tape-label', label: 'Dymo Tape Label', sample: 'ARCHIVE #2026' },
+];
+
+const HIGHCRAFT_ENGRAVING_ITEMS: Array<{ variant: StickerVariant; label: string }> = [
+  { variant: 'brass-rule', label: 'Garis Kuningan Galeri' },
+  { variant: 'museum-seal', label: 'Segel Atelier Monolith' },
+  { variant: 'monolith-arch-line', label: 'Lengkung Arsitektur Emas' },
+  { variant: 'monolith-corner-frame', label: 'Siku Bingkai Galeri' },
+  { variant: 'monolith-plinth-tag', label: 'Plakat Monogram MMXXVI' },
+  { variant: 'botanical-fern', label: 'Ukiran Pakis Herbarium' },
+  { variant: 'botanical-leaf', label: 'Sketsa Daun Botani' },
+  { variant: 'botanical-pressed-flower', label: 'Bunga Tekan Tinta Halus' },
+  { variant: 'botanical-moth', label: 'Ngengat Naturalis Vintage' },
+  { variant: 'botanical-wax-seal', label: 'Segel Lilin Terracotta' },
+  { variant: 'compass-rose', label: 'Mawar Kompas Klasik' },
+  { variant: 'scale-ruler', label: 'Penggaris Presisi' },
+  { variant: 'riso-crop-marks', label: 'Crop Marks Risograph' },
+  { variant: 'riso-halftone-orb', label: 'Orb Halftone Riso' },
+  { variant: 'riso-registration-bar', label: 'Bar Registrasi Cetak' },
+  { variant: 'riso-wave-ribbon', label: 'Pita Gelombang Riso' },
+  { variant: 'riso-burst-seal', label: 'Cap Edisi Press Jepang' },
+  { variant: 'swiss-crosshair', label: 'Crosshair Grid Swiss' },
+  { variant: 'swiss-axis-arrow', label: 'Panah Sumbu Arsitek' },
+  { variant: 'swiss-dimension-line', label: 'Garis Dimensi 1080mm' },
+  { variant: 'swiss-grid-matrix', label: 'Matriks Titik 4×4 Swiss' },
+  { variant: 'swiss-angle-arc', label: 'Busur Sudut 45° Teknis' },
 ];
 
 const INDIE_ART_ITEMS: Array<{ variant: StickerVariant; label: string }> = [
@@ -119,9 +172,34 @@ export const LeftSidebar: React.FC = () => {
   const orientationSuggestions = useStudioStore((s) => s.orientationSuggestions);
   const isScanningOrientation = useStudioStore((s) => s.isScanningOrientation);
   const keepScenicBackgrounds = useStudioStore((s) => s.keepScenicBackgrounds);
+  const uploadProgress = useStudioStore((s) => s.uploadProgress);
+  const selectedMediaIds = useStudioStore((s) => s.selectedMediaIds);
+  const setSelectedMediaIds = useStudioStore((s) => s.setSelectedMediaIds);
+  const clearSelectedMediaIds = useStudioStore((s) => s.clearSelectedMediaIds);
+  const showContactSheet = useStudioStore((s) => s.showContactSheet);
+  const setShowContactSheet = useStudioStore((s) => s.setShowContactSheet);
+
+  // Pro studio keyboard shortcut: press 'G' (Grid View, like Lightroom) to toggle fullscreen Light Table
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) {
+        return;
+      }
+      if (e.key.toLowerCase() === 'g') {
+        e.preventDefault();
+        setShowContactSheet(!useStudioStore.getState().showContactSheet);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [setShowContactSheet]);
 
   const uploadUserFiles = useStudioStore((s) => s.uploadUserFiles);
   const removeUserMedia = useStudioStore((s) => s.removeUserMedia);
+  const removeUserMediaBatch = useStudioStore((s) => s.removeUserMediaBatch);
+  const applyQuoteMoodPack = useStudioStore((s) => s.applyQuoteMoodPack);
   const rotateMediaAsset = useStudioStore((s) => s.rotateMediaAsset);
   const setShowOrientationModal = useStudioStore((s) => s.setShowOrientationModal);
   const setKeepScenicBackgrounds = useStudioStore((s) => s.setKeepScenicBackgrounds);
@@ -144,6 +222,8 @@ export const LeftSidebar: React.FC = () => {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [binFilter, setBinFilter] = useState<'user' | 'unused' | 'cutout' | 'demo'>('user');
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
+  const [binAnchorId, setBinAnchorId] = useState<string | null>(null);
+  const [confirmBinDelete, setConfirmBinDelete] = useState(false);
 
   // Track which mediaIds are currently placed on canvas
   const usedMediaIds = useMemo(() => {
@@ -176,6 +256,57 @@ export const LeftSidebar: React.FC = () => {
     if (binFilter === 'cutout') return allAssets.filter((a) => a.isCutout);
     return allAssets.filter((a) => a.isDemo && !a.isCutout);
   }, [allAssets, binFilter, usedMediaIds]);
+
+  const selectedMediaSet = useMemo(() => new Set(selectedMediaIds), [selectedMediaIds]);
+  const selectableBinAssets = useMemo(() => filteredAssets.filter((a) => !a.isDemo), [filteredAssets]);
+  const selectedDeletableIds = useMemo(
+    () => selectedMediaIds.filter((id) => mediaMap[id] && !mediaMap[id].isDemo),
+    [selectedMediaIds, mediaMap]
+  );
+
+  const handleBinCardClick = (e: React.MouseEvent, assetId: string, isDemo: boolean) => {
+    if (isDemo) return;
+    setConfirmBinDelete(false);
+    const isMeta = e.ctrlKey || e.metaKey;
+    const isShift = e.shiftKey;
+
+    if (isShift && binAnchorId) {
+      const startIdx = filteredAssets.findIndex((a) => a.id === binAnchorId);
+      const endIdx = filteredAssets.findIndex((a) => a.id === assetId);
+      if (startIdx >= 0 && endIdx >= 0) {
+        const lo = Math.min(startIdx, endIdx);
+        const hi = Math.max(startIdx, endIdx);
+        const rangeIds = filteredAssets
+          .slice(lo, hi + 1)
+          .filter((a) => !a.isDemo)
+          .map((a) => a.id);
+        if (isMeta) {
+          setSelectedMediaIds(Array.from(new Set([...selectedMediaIds, ...rangeIds])));
+        } else {
+          setSelectedMediaIds(rangeIds);
+        }
+        return;
+      }
+    }
+
+    if (isMeta) {
+      if (selectedMediaSet.has(assetId)) {
+        setSelectedMediaIds(selectedMediaIds.filter((id) => id !== assetId));
+      } else {
+        setSelectedMediaIds([...selectedMediaIds, assetId]);
+      }
+      setBinAnchorId(assetId);
+      return;
+    }
+
+    if (selectedMediaIds.length === 1 && selectedMediaIds[0] === assetId) {
+      clearSelectedMediaIds();
+      setBinAnchorId(null);
+    } else {
+      setSelectedMediaIds([assetId]);
+      setBinAnchorId(assetId);
+    }
+  };
 
   const handleFilesSelected = async (files: FileList | File[]) => {
     const count = await uploadUserFiles(files);
@@ -249,29 +380,30 @@ export const LeftSidebar: React.FC = () => {
                 }
               }}
               onDragLeave={() => setIsDraggingFiles(false)}
-              onDrop={(e) => {
+              onDrop={async (e) => {
                 e.preventDefault();
                 setIsDraggingFiles(false);
-                if (e.dataTransfer.files?.length) {
-                  handleFilesSelected(e.dataTransfer.files);
+                const extracted = await extractFilesFromDataTransfer(e.dataTransfer);
+                if (extracted.length > 0) {
+                  await handleFilesSelected(extracted);
                 }
               }}
               onClick={() => fileInputRef.current?.click()}
-              className={`rounded-xl border-2 border-dashed p-3.5 text-center cursor-pointer transition ${
+              className={`rounded-xl border-2 border-dashed p-3 text-center cursor-pointer transition ${
                 isDraggingFiles
                   ? 'border-amber-400 bg-amber-400/15'
                   : 'border-zinc-700 hover:border-amber-400/70 bg-zinc-900/70'
               }`}
             >
-              <Upload className="w-5 h-5 mx-auto text-amber-300 mb-1" />
-              <div className="text-xs font-bold text-zinc-100">Drop 80–100+ Foto Sekaligus</div>
-              <div className="text-[11px] text-zinc-400 mt-0.5">
-                Klik atau tarik folder/foto (JPG, PNG, WebP)
+              <Upload className="w-4 h-4 mx-auto text-amber-300 mb-1" />
+              <div className="text-xs font-bold text-zinc-100">Drop 80–150+ Foto / Folder</div>
+              <div className="text-[10.5px] text-zinc-400 mt-0.5">
+                Semua format: JPG, PNG, HEIC iPhone, WebP, TIFF, AVIF, SVG
               </div>
               <input
                 ref={fileInputRef}
                 type="file"
-                accept="image/*"
+                accept={UNIVERSAL_IMAGE_ACCEPT}
                 multiple
                 onChange={(e) => {
                   if (e.target.files?.length) handleFilesSelected(e.target.files);
@@ -280,6 +412,29 @@ export const LeftSidebar: React.FC = () => {
                 className="hidden"
               />
             </div>
+
+            {/* Universal Upload & HEIC Conversion Progress */}
+            {uploadProgress?.active && (
+              <div className="rounded-lg bg-amber-400/15 border border-amber-400/40 p-2 text-[10.5px] text-amber-200 space-y-1">
+                <div className="flex items-center justify-between gap-1 font-semibold">
+                  <span className="truncate flex items-center gap-1">
+                    <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+                    {uploadProgress.label}
+                  </span>
+                  <span className="font-mono shrink-0">
+                    {uploadProgress.current}/{uploadProgress.total}
+                  </span>
+                </div>
+                <div className="h-1.5 rounded-full bg-zinc-800 overflow-hidden">
+                  <div
+                    className="h-full bg-amber-400 transition-all duration-150"
+                    style={{
+                      width: `${Math.round((uploadProgress.current / Math.max(1, uploadProgress.total)) * 100)}%`,
+                    }}
+                  />
+                </div>
+              </div>
+            )}
 
             {/* Smart Auto-Fill Action Box */}
             <div className="rounded-xl bg-zinc-900/90 border border-zinc-800 p-2.5 space-y-2">
@@ -350,18 +505,19 @@ export const LeftSidebar: React.FC = () => {
                     type="button"
                     onClick={() => {
                       const frames = project.elements.filter((e) => e.kind === 'photoFrame');
-                      const containCount = frames.reduce(
-                        (acc, f) => acc + f.slots.filter((sl) => sl.fitMode === 'contain').length,
+                      const matCount = frames.reduce(
+                        (acc, f) =>
+                          acc + f.slots.filter((sl) => sl.fitMode === 'editorial-mat' || sl.fitMode === 'contain').length,
                         0
                       );
                       const totalCount = frames.reduce((acc, f) => acc + f.slots.length, 0);
-                      setAllSlotsFitMode(containCount > totalCount / 2 ? 'cover' : 'contain');
+                      setAllSlotsFitMode(matCount > totalCount / 2 ? 'cover' : 'editorial-mat');
                     }}
                     className="py-1.5 px-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 text-[10.5px] font-bold transition flex items-center justify-center gap-1"
-                    title="Toggle semua slot antara Fit Utuh (tanpa crop sama sekali) vs Isi Penuh (Cover)"
+                    title="Toggle semua slot antara Pinterest Paper Mount (cetakan kertas utuh, 0% bar hitam) vs Isi Penuh (Cover)"
                   >
                     <Shuffle className="w-3 h-3 text-sky-400 shrink-0" />
-                    Fit Utuh / Cover
+                    Paper Mount / Cover
                   </button>
                 </div>
 
@@ -448,6 +604,46 @@ export const LeftSidebar: React.FC = () => {
               </div>
             )}
 
+            {/* Pro Studio Media Library Header Card (Live Thumbnail Stack + Prominent Expand Trigger) */}
+            <div className="rounded-xl bg-zinc-900/95 border border-zinc-700/80 p-2 flex items-center justify-between gap-2 shadow-sm">
+              <div className="flex items-center gap-2 min-w-0">
+                {userPhotoCount > 0 ? (
+                  <div className="flex items-center -space-x-2 shrink-0">
+                    {allAssets
+                      .filter((a) => !a.isDemo && !a.isCutout)
+                      .slice(0, 3)
+                      .map((thumb) => (
+                        <img
+                          key={thumb.id}
+                          src={thumb.url}
+                          alt=""
+                          className="w-6 h-6 rounded-md object-cover ring-2 ring-[#16181e] bg-zinc-800"
+                        />
+                      ))}
+                  </div>
+                ) : (
+                  <div className="w-6 h-6 rounded-md bg-zinc-800 border border-zinc-700 flex items-center justify-center text-zinc-400 shrink-0">
+                    <ImagePlus className="w-3.5 h-3.5" />
+                  </div>
+                )}
+                <div className="min-w-0 leading-tight">
+                  <div className="text-[11px] font-extrabold text-zinc-100 truncate">Galeri Foto</div>
+                  <div className="text-[9.5px] font-mono text-zinc-400">
+                    {userPhotoCount} foto · tekan G
+                  </div>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setShowContactSheet(!showContactSheet)}
+                className="px-2.5 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 active:scale-[0.98] text-zinc-950 text-[10.5px] font-extrabold flex items-center gap-1.5 shadow-md shadow-amber-500/15 transition shrink-0 cursor-pointer"
+              >
+                <Expand className="w-3.5 h-3.5 stroke-[2.5]" />
+                <span>Perluas</span>
+              </button>
+            </div>
+
             {/* Bin Sub-Filter Pills */}
             <div className="grid grid-cols-4 gap-1 text-[10px] font-semibold">
               {(
@@ -461,7 +657,11 @@ export const LeftSidebar: React.FC = () => {
                 <button
                   key={key}
                   type="button"
-                  onClick={() => setBinFilter(key)}
+                  onClick={() => {
+                    setBinFilter(key);
+                    setBinAnchorId(null);
+                    setConfirmBinDelete(false);
+                  }}
                   className={`py-1 rounded-md transition ${
                     binFilter === key
                       ? 'bg-zinc-100 text-zinc-950'
@@ -473,46 +673,136 @@ export const LeftSidebar: React.FC = () => {
               ))}
             </div>
 
-            {/* Scrollable Photo Thumbnail Grid */}
-            <div className="flex-1 overflow-y-auto pr-0.5">
-              {filteredAssets.length === 0 ? (
-                <div className="text-center py-8 px-3 text-xs text-zinc-500 space-y-2">
-                  <p>
-                    {binFilter === 'user'
-                      ? 'Belum ada foto milikmu. Drop puluhan foto ke kotak di atas untuk mulai!'
-                      : binFilter === 'unused'
-                        ? 'Semua fotomu sudah terpakai di kanvas!'
-                        : 'Belum ada stiker cutout. Klik ikon gunting ✂️ pada foto mana pun untuk bikin stiker pop-out!'}
-                  </p>
-                  {binFilter === 'user' && (
-                    <button
-                      type="button"
-                      onClick={() => setBinFilter('demo')}
-                      className="text-amber-300 underline font-semibold"
-                    >
-                      Lihat foto demo bawaan
-                    </button>
+            {/* Compact Multi-Select & Bulk Delete Bar directly inside Sidebar Photo Bin */}
+            {selectableBinAssets.length > 0 && (
+              <div className="flex items-center justify-between gap-1 px-1.5 py-1 rounded-lg bg-zinc-900/90 border border-zinc-800 text-[10px]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setConfirmBinDelete(false);
+                    if (selectedDeletableIds.length === selectableBinAssets.length) {
+                      clearSelectedMediaIds();
+                    } else {
+                      setSelectedMediaIds(selectableBinAssets.map((a) => a.id));
+                    }
+                  }}
+                  className="flex items-center gap-1 font-bold text-zinc-200 hover:text-amber-300 transition"
+                  title="Pilih / batal pilih semua foto di daftar ini (Ctrl+Klik / Shift+Klik juga aktif!)"
+                >
+                  {selectedDeletableIds.length === selectableBinAssets.length ? (
+                    <CheckSquare className="w-3 h-3 text-amber-300" />
+                  ) : (
+                    <Square className="w-3 h-3 text-zinc-400" />
                   )}
-                </div>
-              ) : (
-                <div className="grid grid-cols-2 gap-2 pb-4">
+                  {selectedDeletableIds.length > 0
+                    ? `${selectedDeletableIds.length} dipilih`
+                    : 'Pilih Semua'}
+                </button>
+
+                {selectedDeletableIds.length > 0 ? (
+                  <div className="flex items-center gap-1">
+                    {confirmBinDelete ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await removeUserMediaBatch(selectedDeletableIds);
+                            setConfirmBinDelete(false);
+                            setBinAnchorId(null);
+                          }}
+                          className="px-1.5 py-0.5 rounded bg-rose-500 text-white font-extrabold"
+                        >
+                          Yakin?
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmBinDelete(false)}
+                          className="px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-300"
+                        >
+                          Batal
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => clearSelectedMediaIds()}
+                          className="px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-300 hover:text-white"
+                        >
+                          Batal
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmBinDelete(true)}
+                          className="px-1.5 py-0.5 rounded bg-rose-500/25 hover:bg-rose-500 text-rose-200 hover:text-white font-bold flex items-center gap-0.5"
+                        >
+                          <Trash2 className="w-2.5 h-2.5" />
+                          Hapus ({selectedDeletableIds.length})
+                        </button>
+                      </>
+                    )}
+                  </div>
+                ) : (
+                  <span className="text-[9px] text-zinc-500">Ctrl / Shift+Klik</span>
+                )}
+              </div>
+            )}
+
+            {/* Scrollable Photo Thumbnail Grid + Floating Bottom Expand Pill */}
+            <div className="flex-1 relative min-h-0 flex flex-col">
+              <div className="flex-1 overflow-y-auto pr-0.5">
+                {filteredAssets.length === 0 ? (
+                  <div className="text-center py-8 px-3 text-xs text-zinc-500 space-y-2">
+                    <p>
+                      {binFilter === 'user'
+                        ? 'Belum ada foto milikmu. Drop puluhan foto ke kotak di atas untuk mulai!'
+                        : binFilter === 'unused'
+                          ? 'Semua fotomu sudah terpakai di kanvas!'
+                          : 'Belum ada stiker cutout. Klik ikon gunting ✂️ pada foto mana pun untuk bikin stiker pop-out!'}
+                    </p>
+                    {binFilter === 'user' && (
+                      <button
+                        type="button"
+                        onClick={() => setBinFilter('demo')}
+                        className="text-amber-300 underline font-semibold"
+                      >
+                        Lihat foto demo bawaan
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-2 gap-2 pb-12">
                   {filteredAssets.map((asset) => {
                     const isUsed = usedMediaIds.has(asset.id);
+                    const isSelected = selectedMediaSet.has(asset.id);
                     return (
                       <div
                         key={asset.id}
                         draggable
+                        onClick={(e) => handleBinCardClick(e, asset.id, Boolean(asset.isDemo))}
+                        onDoubleClick={() => setShowContactSheet(true)}
                         onDragStart={(e) => {
                           e.dataTransfer.setData('application/x-scrapdeck-media', asset.id);
                           e.dataTransfer.effectAllowed = 'copy';
                         }}
-                        className="group relative aspect-square rounded-lg overflow-hidden bg-zinc-900 border border-zinc-800 hover:border-amber-400/70 cursor-grab active:cursor-grabbing"
+                        className={`group relative aspect-square rounded-lg overflow-hidden bg-zinc-900 border cursor-grab active:cursor-grabbing transition ${
+                          isSelected
+                            ? 'border-amber-400 ring-2 ring-amber-400/75'
+                            : 'border-zinc-800 hover:border-amber-400/70'
+                        }`}
                       >
                         <img
                           src={asset.url}
                           alt={asset.name}
                           className={`w-full h-full ${asset.isCutout ? 'object-contain p-2 bg-zinc-800/60' : 'object-cover'}`}
                         />
+
+                        {/* Selection checkmark indicator */}
+                        {isSelected && (
+                          <span className="absolute top-1.5 right-1.5 w-4 h-4 rounded bg-amber-400 text-zinc-950 flex items-center justify-center shadow z-10">
+                            <Check className="w-3 h-3" />
+                          </span>
+                        )}
 
                         {/* Used badge */}
                         {isUsed && (
@@ -591,7 +881,10 @@ export const LeftSidebar: React.FC = () => {
                             {!asset.isDemo && (
                               <button
                                 type="button"
-                                onClick={() => removeUserMedia(asset.id)}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  removeUserMedia(asset.id);
+                                }}
                                 title="Hapus foto dari Photo Bin"
                                 className="p-1.5 rounded bg-rose-500/90 hover:bg-rose-400 text-white"
                               >
@@ -608,16 +901,31 @@ export const LeftSidebar: React.FC = () => {
                   })}
                 </div>
               )}
+              </div>
+
+              {/* Canva / Lightroom-style Floating Bottom Expand Bar over the Thumbnail Grid */}
+              {filteredAssets.length > 0 && (
+                <div className="pointer-events-none absolute inset-x-0 bottom-0 pt-5 pb-1 bg-gradient-to-t from-[#16181e] via-[#16181e]/92 to-transparent flex justify-center">
+                  <button
+                    type="button"
+                    onClick={() => setShowContactSheet(true)}
+                    className="pointer-events-auto w-full py-1.5 px-3 rounded-lg bg-zinc-900/95 hover:bg-zinc-800 border border-zinc-700 hover:border-amber-400/70 text-zinc-100 hover:text-amber-200 text-[10.5px] font-bold flex items-center justify-center gap-1.5 shadow-lg backdrop-blur-sm transition cursor-pointer"
+                  >
+                    <Expand className="w-3 h-3 text-amber-300" />
+                    <span>Lihat Semua ({filteredAssets.length}) Layar Penuh</span>
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         )}
 
-        {/* TAB 2: 4 CURATED 20-SLIDE THEMES */}
+        {/* TAB 2: 8 CURATED SOVEREIGN 20-SLIDE THEMES */}
         {activeLeftTab === 'themes' && (
           <div className="flex-1 overflow-y-auto p-3 space-y-2.5">
-            <div className="text-xs font-bold text-zinc-200">4 Tema 20-Slide Terkurasi</div>
+            <div className="text-xs font-bold text-zinc-200">8 Tema Sovereign (100% Berbeda)</div>
             <p className="text-[11px] text-zinc-400 leading-relaxed">
-              Setiap tema punya koreografi 20 slide unik dan transisi lintas-batas di 19 sambungan. Foto milikmu otomatis ikut berpindah!
+              Setiap tema punya bahasa visual, frame, widget, font, dan koreografi 20-slide yang 100% eksklusif — tanpa 1 pun elemen kembar antar-tema.
             </p>
             {THEME_LIST.map((theme) => {
               const active = project.themeId === theme.id;
@@ -691,9 +999,40 @@ export const LeftSidebar: React.FC = () => {
           </div>
         )}
 
-        {/* TAB 4: WIDGETS & TYPOGRAPHY */}
+        {/* TAB 4: WIDGETS, QUOTES & TYPOGRAPHY */}
         {activeLeftTab === 'widgets' && (
           <div className="flex-1 overflow-y-auto p-3 space-y-4">
+            {/* 5 Bilingual Quote Mood Packs */}
+            <div className="space-y-1.5 p-2.5 rounded-xl bg-zinc-900/90 border border-zinc-800">
+              <div className="text-xs font-bold text-amber-300 flex items-center gap-1.5">
+                <Quote className="w-3.5 h-3.5" />
+                Ganti Paket Quotes (20 Slide)
+              </div>
+              <p className="text-[10px] text-zinc-400 leading-snug">
+                Perbarui otomatis seluruh kutipan, caption, & kartu editorial di 20 slide sesuai suasana postingan.
+              </p>
+              <div className="grid grid-cols-1 gap-1 pt-1">
+                {QUOTE_MOOD_LIST.map((pack) => {
+                  const isActive = (project.quoteMood ?? 'hangout') === pack.id;
+                  return (
+                    <button
+                      key={pack.id}
+                      type="button"
+                      onClick={() => applyQuoteMoodPack(pack.id)}
+                      className={`px-2.5 py-1.5 rounded-lg border text-left transition ${
+                        isActive
+                          ? 'bg-amber-400/15 border-amber-400/60 text-amber-200'
+                          : 'bg-zinc-950/70 border-zinc-800 hover:border-zinc-600 text-zinc-200'
+                      }`}
+                    >
+                      <div className="text-[11px] font-bold">{pack.name}</div>
+                      <div className="text-[9.5px] text-zinc-400 truncate">{pack.tagline}</div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
             <div className="space-y-2">
               <div className="text-xs font-bold text-zinc-200">Tipografi Scrapbook</div>
               <div className="space-y-1.5">
@@ -732,9 +1071,28 @@ export const LeftSidebar: React.FC = () => {
           </div>
         )}
 
-        {/* TAB 5: INDIE LINE-ART, CHALK DOODLES & EDITORIAL PROPS */}
+        {/* TAB 5: HIGHCRAFT ENGRAVINGS, INDIE LINE-ART, CHALK DOODLES & EDITORIAL PROPS */}
         {activeLeftTab === 'stickers' && (
           <div className="flex-1 overflow-y-auto p-3 space-y-4">
+            <div className="space-y-1.5">
+              <div className="text-xs font-bold text-amber-300">22 Ornamen Editorial, Botani & Arsitektur</div>
+              <p className="text-[10.5px] text-zinc-400">
+                Ornamen presisi tinggi untuk tema Monolith, Herbarium, Risograph, dan Swiss Grid.
+              </p>
+              <div className="grid grid-cols-2 gap-1.5">
+                {HIGHCRAFT_ENGRAVING_ITEMS.map((s) => (
+                  <button
+                    key={s.variant}
+                    type="button"
+                    onClick={() => addSticker(s.variant)}
+                    className="py-2 px-2.5 rounded-lg bg-zinc-900/90 hover:bg-zinc-800 border border-amber-400/25 hover:border-amber-400/60 text-[11px] font-semibold text-zinc-100 text-left transition truncate"
+                  >
+                    + {s.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
             <div className="space-y-1.5">
               <div className="text-xs font-bold text-sky-300">12 Ilustrasi Line-Art & Karakter Indie</div>
               <p className="text-[10.5px] text-zinc-400">

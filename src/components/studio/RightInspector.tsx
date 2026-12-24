@@ -12,9 +12,11 @@ import {
   Lock,
   Maximize2,
   Plus,
+  Quote,
   RotateCcw,
   RotateCw,
   Scissors,
+  Shuffle,
   Sliders,
   Trash2,
   Unlock,
@@ -34,16 +36,26 @@ import {
 import { FILM_FILTERS } from '../../utils/filters';
 import { runAiBackgroundRemoval } from '../../utils/aiCutout';
 import { SCENIC_BG_PRESET_LIST } from '../../templates/blueprintEngine';
+import { ALL_CURATED_QUOTES, QUOTE_MOOD_LIST } from '../../data/quotes';
 
 const FONT_OPTIONS = [
-  { label: 'Caveat (Handwriting)', value: '"Caveat", cursive' },
-  { label: 'Shantell Sans (Playful)', value: '"Shantell Sans", cursive' },
-  { label: 'Homemade Apple (Script)', value: '"Homemade Apple", cursive' },
-  { label: 'Fredoka (Chunky Cute)', value: '"Fredoka", sans-serif' },
-  { label: 'Playfair Display (Serif)', value: '"Playfair Display", Georgia, serif' },
-  { label: 'Instrument Serif (Editorial)', value: '"Instrument Serif", Georgia, serif' },
-  { label: 'Space Mono (Typewriter)', value: '"Space Mono", monospace' },
-  { label: 'Plus Jakarta Sans (Clean)', value: '"Plus Jakarta Sans", sans-serif' },
+  { label: 'Cormorant Garamond (Luxury Serif)', value: '"Cormorant Garamond", Georgia, serif' },
+  { label: 'Fraunces (Editorial Soft Serif)', value: '"Fraunces", Georgia, serif' },
+  { label: 'Instrument Serif (Gallery Serif)', value: '"Instrument Serif", Georgia, serif' },
+  { label: 'Bodoni Moda (High-Fashion Serif)', value: '"Bodoni Moda", Georgia, serif' },
+  { label: 'Playfair Display (Classic Serif)', value: '"Playfair Display", Georgia, serif' },
+  { label: 'Newsreader (Book Editorial)', value: '"Newsreader", Georgia, serif' },
+  { label: 'Syne (Avant-Garde Display)', value: '"Syne", sans-serif' },
+  { label: 'Bricolage Grotesque (Modern Kinetic)', value: '"Bricolage Grotesque", sans-serif' },
+  { label: 'Big Shoulders Display (Tall Poster)', value: '"Big Shoulders Display", sans-serif' },
+  { label: 'Archivo Black (Heavy Brutalist)', value: '"Archivo Black", sans-serif' },
+  { label: 'DM Sans (Swiss Clean)', value: '"DM Sans", sans-serif' },
+  { label: 'Plus Jakarta Sans (Neo-Grotesque)', value: '"Plus Jakarta Sans", sans-serif' },
+  { label: 'JetBrains Mono (Architectural Mono)', value: '"JetBrains Mono", monospace' },
+  { label: 'IBM Plex Mono (Field Journal)', value: '"IBM Plex Mono", monospace' },
+  { label: 'Space Mono (Analog Stamp)', value: '"Space Mono", monospace' },
+  { label: 'Courier Prime (Typewriter Archive)', value: '"Courier Prime", monospace' },
+  { label: 'Shantell Sans (Playful Marker)', value: '"Shantell Sans", sans-serif' },
 ];
 
 export const RightInspector: React.FC = () => {
@@ -72,6 +84,7 @@ export const RightInspector: React.FC = () => {
   const setPaperGrainOpacity = useStudioStore((s) => s.setPaperGrainOpacity);
   const setCrumpledPaperOpacity = useStudioStore((s) => s.setCrumpledPaperOpacity);
   const setOrnamentLevel = useStudioStore((s) => s.setOrnamentLevel);
+  const applyQuoteMoodPack = useStudioStore((s) => s.applyQuoteMoodPack);
   const setProjectName = useStudioStore((s) => s.setProjectName);
   const registerCutoutMedia = useStudioStore((s) => s.registerCutoutMedia);
   const rotateMediaAsset = useStudioStore((s) => s.rotateMediaAsset);
@@ -121,6 +134,33 @@ export const RightInspector: React.FC = () => {
             onChange={(e) => setProjectName(e.target.value)}
             className="w-full px-2.5 py-1.5 rounded-lg bg-zinc-900 border border-zinc-700/80 text-xs text-zinc-100 focus:outline-none focus:border-amber-400"
           />
+        </div>
+
+        <div className="space-y-1.5">
+          <label className="text-[11px] font-semibold text-zinc-400 flex items-center gap-1.5">
+            <Quote className="w-3.5 h-3.5 text-amber-300" />
+            Paket Quotes Siap Pakai (20 Slide)
+          </label>
+          <div className="grid grid-cols-1 gap-1">
+            {QUOTE_MOOD_LIST.map((pack) => {
+              const isActive = (project.quoteMood ?? 'hangout') === pack.id;
+              return (
+                <button
+                  key={pack.id}
+                  type="button"
+                  onClick={() => applyQuoteMoodPack(pack.id)}
+                  className={`px-2.5 py-1.5 rounded-lg border text-left transition ${
+                    isActive
+                      ? 'bg-amber-400/15 border-amber-400/60 text-amber-200'
+                      : 'bg-zinc-900 hover:bg-zinc-800 border-zinc-800 text-zinc-200'
+                  }`}
+                >
+                  <div className="text-[11px] font-bold">{pack.name}</div>
+                  <div className="text-[9.5px] text-zinc-400 truncate">{pack.tagline}</div>
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         <div className="space-y-2">
@@ -209,26 +249,28 @@ export const RightInspector: React.FC = () => {
         </div>
 
         <div className="space-y-1.5">
-          <label className="text-[11px] font-semibold text-zinc-400">Level Ornamen & Coretan</label>
-          <div className="grid grid-cols-3 gap-1">
+          <label className="text-[11px] font-semibold text-zinc-400">Mode Ornamen & Aksen (4 Level)</label>
+          <div className="grid grid-cols-2 gap-1.5">
             {(
               [
-                ['minimal', 'Minimal'],
-                ['rich', 'Kaya'],
-                ['maximalist', 'Maximalist'],
-              ] as Array<[OrnamentLevel, string]>
-            ).map(([lv, label]) => (
+                ['none', 'Zero (0)', 'Murni foto & teks'],
+                ['minimal', 'Minimalist', '1–2 hero besar'],
+                ['rich', 'Estetik Kaya', 'Kuratorial halus'],
+                ['maximalist', 'Maximalist', 'Berlapis + seam'],
+              ] as Array<[OrnamentLevel, string, string]>
+            ).map(([lv, label, desc]) => (
               <button
                 key={lv}
                 type="button"
                 onClick={() => setOrnamentLevel(lv)}
-                className={`py-1.5 rounded-lg text-[11px] font-bold border transition ${
+                className={`py-1.5 px-2 rounded-lg text-left border transition ${
                   (project.ornamentLevel ?? 'rich') === lv
                     ? 'bg-sky-400/20 border-sky-400 text-sky-200'
                     : 'bg-zinc-900 border-zinc-800 text-zinc-400 hover:text-zinc-200'
                 }`}
               >
-                {label}
+                <div className="text-[11px] font-bold leading-tight">{label}</div>
+                <div className="text-[9.5px] opacity-70 leading-tight mt-0.5">{desc}</div>
               </button>
             ))}
           </div>
@@ -299,11 +341,11 @@ export const RightInspector: React.FC = () => {
 
       <div className="space-y-1.5">
         <div className="text-[10px] text-zinc-400">Mode Muat Foto (Anti-Crop)</div>
-        <div className="grid grid-cols-2 gap-1.5">
+        <div className="grid grid-cols-3 gap-1">
           <button
             type="button"
             onClick={() => updatePhotoSlot(element.id, slotIdx, { fitMode: 'cover' }, true)}
-            className={`py-1.5 px-2 rounded-lg text-[10.5px] font-bold border transition ${
+            className={`py-1.5 px-1.5 rounded-lg text-[10px] font-bold border transition ${
               (slot.fitMode ?? 'cover') === 'cover'
                 ? 'bg-sky-400/20 border-sky-400 text-sky-200'
                 : 'bg-zinc-950 border-zinc-800 text-zinc-400 hover:text-zinc-200'
@@ -313,14 +355,26 @@ export const RightInspector: React.FC = () => {
           </button>
           <button
             type="button"
+            onClick={() => updatePhotoSlot(element.id, slotIdx, { fitMode: 'editorial-mat', panX: 0, panY: 0, zoom: 1 }, true)}
+            title="Pinterest Paper Mount: Foto utuh tanpa crop ditempel di atas kertas hangat senada bingkai + selotip halus (0% bar hitam)"
+            className={`py-1.5 px-1.5 rounded-lg text-[10px] font-bold border transition ${
+              slot.fitMode === 'editorial-mat'
+                ? 'bg-amber-400/25 border-amber-400 text-amber-200'
+                : 'bg-zinc-950 border-zinc-800 text-zinc-400 hover:text-zinc-200'
+            }`}
+          >
+            Paper Mount
+          </button>
+          <button
+            type="button"
             onClick={() => updatePhotoSlot(element.id, slotIdx, { fitMode: 'contain', panX: 0, panY: 0, zoom: 1 }, true)}
-            className={`py-1.5 px-2 rounded-lg text-[10.5px] font-bold border transition ${
+            className={`py-1.5 px-1.5 rounded-lg text-[10px] font-bold border transition ${
               slot.fitMode === 'contain'
                 ? 'bg-emerald-500/25 border-emerald-400 text-emerald-200'
                 : 'bg-zinc-950 border-zinc-800 text-zinc-400 hover:text-zinc-200'
             }`}
           >
-            Fit Utuh (No Crop)
+            Fit Utuh
           </button>
         </div>
       </div>
@@ -332,7 +386,7 @@ export const RightInspector: React.FC = () => {
               type="button"
               onClick={() => {
                 const isSame = cropTarget?.elementId === element.id && cropTarget?.slotIndex === slotIdx;
-                if (!isSame && slot.fitMode === 'contain') {
+                if (!isSame && slot.fitMode && slot.fitMode !== 'cover') {
                   updatePhotoSlot(element.id, slotIdx, { fitMode: 'cover' }, true);
                 }
                 setCropTarget(isSame ? null : { elementId: element.id, slotIndex: slotIdx });
@@ -882,13 +936,43 @@ export const RightInspector: React.FC = () => {
       {element.kind === 'text' && (
         <div className="space-y-3">
           <div>
-            <label className="text-[10px] text-zinc-400 block mb-1">Isi Teks</label>
+            <div className="flex items-center justify-between mb-1">
+              <label className="text-[10px] text-zinc-400">Isi Teks</label>
+              <button
+                type="button"
+                onClick={() => {
+                  const pick = ALL_CURATED_QUOTES[Math.floor(Math.random() * ALL_CURATED_QUOTES.length)];
+                  updateElement(element.id, { content: pick.text }, true);
+                }}
+                className="text-[10px] text-amber-300 hover:underline font-bold flex items-center gap-0.5"
+              >
+                <Shuffle className="w-2.5 h-2.5" /> Acak Quote
+              </button>
+            </div>
             <textarea
               rows={2}
               value={element.content}
               onChange={(e) => updateElement(element.id, { content: e.target.value })}
               className="w-full px-2.5 py-1.5 rounded-lg bg-zinc-900 border border-zinc-700 text-xs text-zinc-100 resize-none"
             />
+          </div>
+
+          <div>
+            <label className="text-[10px] text-zinc-400 block mb-1">Bank Quotes Siap Pakai</label>
+            <select
+              value=""
+              onChange={(e) => {
+                if (e.target.value) updateElement(element.id, { content: e.target.value }, true);
+              }}
+              className="w-full px-2 py-1.5 rounded bg-zinc-900 border border-zinc-700 text-[11px] text-zinc-200"
+            >
+              <option value="">— Pilih kutipan editorial siap pakai —</option>
+              {ALL_CURATED_QUOTES.map((q, idx) => (
+                <option key={idx} value={q.text}>
+                  [{q.moodName}] {q.text}
+                </option>
+              ))}
+            </select>
           </div>
 
           {element.variant !== 'ransom-note' && (
@@ -973,11 +1057,23 @@ export const RightInspector: React.FC = () => {
         </div>
       )}
 
-      {/* WIDGET CONTROLS (Receipt items, Spotify, iMessage, Ticket, Sticky Note) */}
+      {/* WIDGET CONTROLS (Receipt items, Spotify, iMessage, Ticket, Sticky Note, Editorial Cards) */}
       {element.kind === 'widget' && (
         <div className="space-y-3">
           <div>
-            <label className="text-[10px] text-zinc-400 block mb-1">Judul / Pesan Utama</label>
+            <div className="flex items-center justify-between mb-1">
+              <label className="text-[10px] text-zinc-400">Judul / Pesan Utama</label>
+              <button
+                type="button"
+                onClick={() => {
+                  const pick = ALL_CURATED_QUOTES[Math.floor(Math.random() * ALL_CURATED_QUOTES.length)];
+                  updateElement(element.id, { title: pick.title, subtitle: pick.text }, true);
+                }}
+                className="text-[10px] text-amber-300 hover:underline font-bold flex items-center gap-0.5"
+              >
+                <Shuffle className="w-2.5 h-2.5" /> Acak Quote
+              </button>
+            </div>
             <input
               type="text"
               value={element.title}
@@ -993,6 +1089,25 @@ export const RightInspector: React.FC = () => {
               onChange={(e) => updateElement(element.id, { subtitle: e.target.value })}
               className="w-full px-2.5 py-1.5 rounded-lg bg-zinc-900 border border-zinc-700 text-xs text-zinc-100 resize-none"
             />
+          </div>
+          <div>
+            <label className="text-[10px] text-zinc-400 block mb-1">Isi dari Bank Quotes</label>
+            <select
+              value=""
+              onChange={(e) => {
+                const idx = Number(e.target.value);
+                const pick = ALL_CURATED_QUOTES[idx];
+                if (pick) updateElement(element.id, { title: pick.title, subtitle: pick.text }, true);
+              }}
+              className="w-full px-2 py-1.5 rounded bg-zinc-900 border border-zinc-700 text-[11px] text-zinc-200"
+            >
+              <option value="">— Pilih kutipan untuk kartu ini —</option>
+              {ALL_CURATED_QUOTES.map((q, idx) => (
+                <option key={idx} value={String(idx)}>
+                  [{q.moodName}] {q.title} — {q.text}
+                </option>
+              ))}
+            </select>
           </div>
           <div>
             <label className="text-[10px] text-zinc-400 block mb-1">Tanggal / Meta</label>

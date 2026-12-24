@@ -10,10 +10,12 @@
   },
   "dependencies": {
     "@imgly/background-removal": "^1.7.0",
+    "heic-to": "^1.6.7",
     "jszip": "^3.10.2",
     "lucide-react": "^1.93.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "utif2": "^4.1.0",
     "zustand": "^5.1.0"
   },
   "devDependencies": {

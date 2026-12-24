@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { ArrowLeftRight, Camera, Crop } from 'lucide-react';
 import { FilmFilter, MediaAsset, PhotoSlot } from '../../types/scene';
 import { resolveCssFilter } from '../../utils/filters';
+import { isDarkHex } from '../../utils/adaptiveGrid';
 
 export interface SlotRef {
   elementId: string;
@@ -14,6 +15,8 @@ interface PhotoSlotViewProps {
   slot: PhotoSlot;
   mediaMap: Record<string, MediaAsset>;
   globalFilter: FilmFilter;
+  /** Harmonized warm paper/mat tone inherited from parent frame so anti-crop mount NEVER shows ugly black bars */
+  paperBgColor?: string;
   isSelectedSlot?: boolean;
   isCropActive?: boolean;
   swapSource?: SlotRef | null;
@@ -34,6 +37,7 @@ export const PhotoSlotView: React.FC<PhotoSlotViewProps> = ({
   slot,
   mediaMap,
   globalFilter,
+  paperBgColor,
   isSelectedSlot,
   isCropActive,
   swapSource,
@@ -51,6 +55,9 @@ export const PhotoSlotView: React.FC<PhotoSlotViewProps> = ({
   const asset = slot.mediaId ? mediaMap[slot.mediaId] : undefined;
   const cssFilter = resolveCssFilter(slot.filter, globalFilter);
   const isContain = slot.fitMode === 'contain';
+  const isEditorialMat = slot.fitMode === 'editorial-mat';
+  const resolvedPaperBg = paperBgColor || '#f4efe6';
+  const isDarkPaper = isDarkHex(resolvedPaperBg);
 
   const isThisSwapSource =
     Boolean(swapSource) && swapSource!.elementId === elementId && swapSource!.slotIndex === slotIndex;
@@ -106,7 +113,7 @@ export const PhotoSlotView: React.FC<PhotoSlotViewProps> = ({
     <div
       data-element-id={elementId}
       data-slot-index={slotIndex}
-      className={`relative w-full h-full min-w-0 min-h-0 overflow-hidden select-none ${isContain ? 'bg-[#141518]' : ''} ${className} ${
+      className={`relative w-full h-full min-w-0 min-h-0 overflow-hidden select-none ${className} ${
         isCropActive
           ? 'ring-4 ring-emerald-400 ring-inset cursor-grab active:cursor-grabbing'
           : dragOver || isThisSwapHover
@@ -119,7 +126,10 @@ export const PhotoSlotView: React.FC<PhotoSlotViewProps> = ({
                   ? 'ring-2 ring-sky-400 ring-inset'
                   : ''
       }`}
-      style={style}
+      style={{
+        backgroundColor: isContain || isEditorialMat ? resolvedPaperBg : undefined,
+        ...style,
+      }}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
@@ -144,18 +154,64 @@ export const PhotoSlotView: React.FC<PhotoSlotViewProps> = ({
       }}
     >
       {asset ? (
-        <img
-          src={asset.url}
-          alt={slot.label ?? asset.name}
-          draggable={false}
-          className={`absolute inset-0 w-full h-full pointer-events-none block ${isContain ? 'object-contain' : 'object-cover'}`}
-          style={{
-            objectPosition: isContain ? 'center' : `${posX}% ${posY}%`,
-            transform: slot.zoom !== 1 ? `scale(${slot.zoom})` : undefined,
-            transformOrigin: isContain ? 'center' : `${posX}% ${posY}%`,
-            filter: cssFilter !== 'none' ? cssFilter : undefined,
-          }}
-        />
+        isEditorialMat ? (
+          /* Pinterest Archival Paper Mount: warm tactile paper senada tema + physical photo print border + frosted mini-tape (0% black bars!) */
+          <div
+            className="absolute inset-0 w-full h-full overflow-hidden flex items-center justify-center p-[7%] pointer-events-none"
+            style={{
+              backgroundColor: resolvedPaperBg,
+              backgroundImage: isDarkPaper
+                ? 'radial-gradient(rgba(255,250,240,0.06) 1px, transparent 1px)'
+                : 'radial-gradient(rgba(96,84,68,0.09) 1px, transparent 1px)',
+              backgroundSize: '14px 14px',
+            }}
+          >
+            {/* Subtle recessed archival hairline border */}
+            <div
+              className="pointer-events-none absolute inset-[4%] border"
+              style={{
+                borderColor: isDarkPaper ? 'rgba(244,238,226,0.16)' : 'rgba(122,108,88,0.22)',
+              }}
+            />
+            {/* Physical mounted photo print with tight warm-white print border & contact shadow */}
+            <div className="relative z-10 w-full h-full min-w-0 min-h-0 flex items-center justify-center">
+              <img
+                src={asset.url}
+                alt={slot.label ?? asset.name}
+                draggable={false}
+                className="max-w-full max-h-full w-auto h-auto object-contain block"
+                style={{
+                  border: `3px solid ${isDarkPaper ? '#f2ede4' : '#fffdf9'}`,
+                  boxShadow: isDarkPaper
+                    ? '0 8px 20px rgba(0,0,0,0.42), 0 1px 4px rgba(0,0,0,0.25)'
+                    : '0 8px 20px rgba(42,35,26,0.18), 0 2px 6px rgba(42,35,26,0.12)',
+                  filter: cssFilter !== 'none' ? cssFilter : undefined,
+                }}
+              />
+            </div>
+            {/* Delicate frosted archival mini-tape accent at top center of mount */}
+            <span
+              className="pointer-events-none absolute top-[3%] left-1/2 -translate-x-1/2 w-[30%] max-w-[54px] min-w-[24px] h-[11px] -rotate-2 z-20"
+              style={{
+                backgroundColor: isDarkPaper ? 'rgba(244,238,226,0.42)' : 'rgba(218,206,186,0.68)',
+                boxShadow: '0 1px 2px rgba(0,0,0,0.08)',
+              }}
+            />
+          </div>
+        ) : (
+          <img
+            src={asset.url}
+            alt={slot.label ?? asset.name}
+            draggable={false}
+            className={`absolute inset-0 w-full h-full pointer-events-none block ${isContain ? 'object-contain' : 'object-cover'}`}
+            style={{
+              objectPosition: isContain ? 'center' : `${posX}% ${posY}%`,
+              transform: slot.zoom !== 1 ? `scale(${slot.zoom})` : undefined,
+              transformOrigin: isContain ? 'center' : `${posX}% ${posY}%`,
+              filter: cssFilter !== 'none' ? cssFilter : undefined,
+            }}
+          />
+        )
       ) : (
         /* Clean Editorial Dark-Film Blueprint Slot */
         <div

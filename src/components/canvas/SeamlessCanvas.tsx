@@ -19,8 +19,9 @@ import {
   X,
 } from 'lucide-react';
 import { useStudioStore } from '../../store/useStudioStore';
-import { BrushStyle, OrnamentLevel, SceneElement, SLIDE_WIDTH } from '../../types/scene';
+import { BrushStyle, SceneElement, SLIDE_WIDTH } from '../../types/scene';
 import { countForegroundPhotoSlots, countPhotoSlots } from '../../templates/blueprintEngine';
+import { isElementVisibleAtOrnamentLevel } from '../../templates/ornamentEngine';
 import { getCrumpledPaperDataUrl, getFilmGrainDataUrl } from '../../utils/filters';
 import { crossesSlideSeam, getSlideHeight, getTotalWidth } from '../../utils/geometry';
 import { BackgroundView } from './BackgroundView';
@@ -56,12 +57,6 @@ function buildElementTransform(el: SceneElement): string | undefined {
   if (el.rotation !== 0) parts.push(`rotate(${el.rotation}deg)`);
   if (el.flipX || el.flipY) parts.push(`scale(${el.flipX ? -1 : 1}, ${el.flipY ? -1 : 1})`);
   return parts.length > 0 ? parts.join(' ') : undefined;
-}
-
-function ornamentRank(level?: OrnamentLevel): number {
-  if (!level || level === 'minimal') return 0;
-  if (level === 'rich') return 1;
-  return 2;
 }
 
 type ResizeHandle = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w';
@@ -177,14 +172,14 @@ export const SeamlessCanvas: React.FC = () => {
   const grainUrl = useMemo(() => getFilmGrainDataUrl(), []);
   const crumpledUrl = useMemo(() => getCrumpledPaperDataUrl(), []);
 
-  const currentOrnamentRank = ornamentRank(project.ornamentLevel ?? 'rich');
+  const activeOrnamentLevel = project.ornamentLevel ?? 'rich';
 
   const sortedElements = useMemo(
     () =>
       project.elements
-        .filter((el) => ornamentRank(el.ornamentTier) <= currentOrnamentRank)
+        .filter((el) => isElementVisibleAtOrnamentLevel(el, activeOrnamentLevel))
         .sort((a, b) => a.zIndex - b.zIndex),
-    [project.elements, currentOrnamentRank]
+    [project.elements, activeOrnamentLevel]
   );
 
   const totalPhotoSlots = useMemo(() => countPhotoSlots(project.elements), [project.elements]);
@@ -382,8 +377,8 @@ export const SeamlessCanvas: React.FC = () => {
   const handleBeginCropMode = (elementId: string, slotIndex: number) => {
     const el = project.elements.find((item) => item.id === elementId);
     if (!el) return;
-    // If slot was in 'contain' (letterboxed) mode, switch to 'cover' so cropping/panning works immediately
-    if (el.kind === 'photoFrame' && el.slots[slotIndex]?.fitMode === 'contain') {
+    // If slot was in 'contain' or 'editorial-mat' mode, switch to 'cover' so cropping/panning works immediately
+    if (el.kind === 'photoFrame' && el.slots[slotIndex]?.fitMode && el.slots[slotIndex]?.fitMode !== 'cover') {
       updatePhotoSlot(elementId, slotIndex, { fitMode: 'cover' }, true);
     }
     setCropTarget({ elementId, slotIndex });

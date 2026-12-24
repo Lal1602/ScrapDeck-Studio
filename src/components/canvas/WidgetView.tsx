@@ -1,5 +1,6 @@
 import React from 'react';
 import { WidgetElement } from '../../types/scene';
+import { isDarkHex } from '../../utils/adaptiveGrid';
 import { mulberry32 } from '../../utils/geometry';
 
 interface WidgetViewProps {
@@ -370,7 +371,274 @@ export const WidgetView: React.FC<WidgetViewProps> = ({ element }) => {
     );
   }
 
-  // 11. VINTAGE TICKET STUB / BOARDING PASS (Fixed clean vertical layout — zero text collision!)
+  // 11. V7 MUSEUM GALLERY PLACARD (Atelier Monolith exclusive!)
+  if (variant === 'gallery-placard') {
+    const isDark = isDarkHex(bgColor || '#f5f0e7');
+    return (
+      <div
+        className="w-full h-full p-6 flex flex-col justify-between border shadow-[0_14px_30px_rgba(24,22,18,0.22)]"
+        style={{
+          backgroundColor: bgColor || '#f5f0e7',
+          color: textColor || (isDark ? '#f0e7d6' : '#221f1b'),
+          borderColor: isDark ? 'rgba(204, 169, 103, 0.42)' : 'rgba(166, 135, 84, 0.35)',
+        }}
+      >
+        <div
+          className="flex items-center justify-between gap-2 pb-2.5 border-b"
+          style={{ borderColor: isDark ? 'rgba(204, 169, 103, 0.30)' : 'rgba(168, 162, 158, 0.40)' }}
+        >
+          <span
+            className="text-[12px] font-semibold uppercase tracking-[0.26em] truncate"
+            style={{ fontFamily: '"IBM Plex Mono", monospace', color: accentColor || (isDark ? '#cca967' : '#a68754') }}
+          >
+            {title || 'EXHIBITION PLATE'}
+          </span>
+          <span
+            className="text-[11px] opacity-75 shrink-0"
+            style={{ fontFamily: '"IBM Plex Mono", monospace' }}
+          >
+            {dateText || 'NO. 2026'}
+          </span>
+        </div>
+        <div
+          className="text-[22px] italic leading-[1.42] my-auto py-2"
+          style={{ fontFamily: '"Cormorant Garamond", "Newsreader", Georgia, serif', fontWeight: 600 }}
+        >
+          &ldquo;{subtitle || 'Restraint gives every frame the silence it needs to speak.'}&rdquo;
+        </div>
+        <div
+          className="text-[11px] uppercase tracking-[0.22em] opacity-70 flex justify-between"
+          style={{ fontFamily: '"IBM Plex Mono", monospace' }}
+        >
+          <span>ARCHIVAL PRINT · 300GSM</span>
+          <span>ED. 01/01</span>
+        </div>
+      </div>
+    );
+  }
+
+  // 12. V7 BOTANICAL SPECIMEN TAXONOMY LABEL (Botanical Field Herbarium exclusive!)
+  if (variant === 'specimen-label') {
+    const isDark = isDarkHex(bgColor || '#f6f1e4');
+    const ruleColor = isDark ? 'rgba(212, 222, 199, 0.28)' : 'rgba(87, 83, 78, 0.32)';
+    return (
+      <div
+        className="w-full h-full relative p-5 flex flex-col justify-between border shadow-[0_10px_22px_rgba(32,38,30,0.18)]"
+        style={{
+          backgroundColor: bgColor || '#f6f1e4',
+          color: textColor || (isDark ? '#f2ecdd' : '#243228'),
+          borderColor: ruleColor,
+        }}
+      >
+        {/* Corner linen mount ticks */}
+        <div className="pointer-events-none absolute top-1.5 left-1.5 right-1.5 bottom-1.5 border" style={{ borderColor: ruleColor }} />
+        <div className="relative z-10 flex items-center justify-between border-b pb-1.5" style={{ borderColor: ruleColor }}>
+          <span
+            className="text-[12px] font-bold uppercase tracking-[0.22em]"
+            style={{ fontFamily: '"Courier Prime", monospace', color: accentColor || (isDark ? '#c9d6ba' : '#2f4538') }}
+          >
+            HERBARIUM · {title || 'SPECIMEN'}
+          </span>
+          <span className="text-[11px] font-mono opacity-75">{dateText || 'N 07° · E 112°'}</span>
+        </div>
+        <div
+          className="relative z-10 text-[20px] leading-[1.38] italic my-auto py-1"
+          style={{ fontFamily: '"Fraunces", "Newsreader", Georgia, serif' }}
+        >
+          {subtitle || 'Collected under calm afternoon light, pressed & archived in sequence.'}
+        </div>
+        <div
+          className="relative z-10 flex justify-between text-[11px] uppercase tracking-widest opacity-70 pt-1 border-t border-dashed"
+          style={{ fontFamily: '"Courier Prime", monospace', borderColor: ruleColor }}
+        >
+          <span>FIELD FOLIO</span>
+          <span>SPEC. 2026</span>
+        </div>
+      </div>
+    );
+  }
+
+  // 13. V7 ENGRAVED FIELD COMPASS INSTRUMENT (Botanical Herbarium exclusive!)
+  if (variant === 'field-compass') {
+    return (
+      <div
+        className="w-full h-full rounded-full border-2 flex flex-col items-center justify-center relative p-4 shadow-[0_12px_24px_rgba(24,30,24,0.18)]"
+        style={{
+          backgroundColor: bgColor || '#f4eee0',
+          borderColor: accentColor || '#2f4538',
+          color: textColor || '#243228',
+        }}
+      >
+        <svg viewBox="0 0 160 160" className="w-full h-full overflow-visible">
+          <circle cx="80" cy="80" r="68" fill="none" stroke={accentColor || '#2f4538'} strokeWidth="1.4" strokeDasharray="3 4" />
+          <circle cx="80" cy="80" r="56" fill="none" stroke={accentColor || '#2f4538'} strokeWidth="1" opacity="0.5" />
+          <polygon points="80,18 89,80 80,72 71,80" fill={accentColor || '#2f4538'} />
+          <polygon points="80,142 89,80 80,88 71,80" fill="none" stroke={accentColor || '#2f4538'} strokeWidth="1.6" />
+          <circle cx="80" cy="80" r="4" fill="#8b5e3c" />
+          <text x="80" y="13" textAnchor="middle" fontSize="13" fontWeight="700" fill={textColor || '#243228'} fontFamily="Courier Prime, monospace">N</text>
+          <text x="80" y="156" textAnchor="middle" fontSize="11" fill={textColor || '#243228'} fontFamily="Courier Prime, monospace" opacity="0.7">S</text>
+          <text x="150" y="84" textAnchor="middle" fontSize="11" fill={textColor || '#243228'} fontFamily="Courier Prime, monospace" opacity="0.7">E</text>
+          <text x="10" y="84" textAnchor="middle" fontSize="11" fill={textColor || '#243228'} fontFamily="Courier Prime, monospace" opacity="0.7">W</text>
+        </svg>
+        <div
+          className="absolute bottom-2 px-2 py-0.5 text-[10px] font-bold tracking-widest uppercase"
+          style={{ fontFamily: '"Courier Prime", monospace', backgroundColor: bgColor || '#f4eee0' }}
+        >
+          {title || 'FIELD 2026'}
+        </div>
+      </div>
+    );
+  }
+
+  // 14. V7 RISOGRAPH MISREGISTERED INK STAMP (Tokyo Risograph Press exclusive!)
+  if (variant === 'riso-stamp') {
+    return (
+      <div className="w-full h-full relative select-none">
+        {/* Offset misregistered cyan/indigo ghost print layer */}
+        <div
+          className="absolute inset-0 translate-x-[6px] translate-y-[6px] border-2"
+          style={{
+            backgroundColor: accentColor || '#1e3a6d',
+            opacity: 0.28,
+            borderColor: accentColor || '#1e3a6d',
+          }}
+        />
+        <div
+          className="relative w-full h-full p-4 flex flex-col justify-between border-[2.5px]"
+          style={{
+            backgroundColor: bgColor || '#f6f0e4',
+            borderColor: textColor || '#d94832',
+            color: textColor || '#d94832',
+            backgroundImage: 'radial-gradient(rgba(30,58,109,0.11) 1.5px, transparent 1.5px)',
+            backgroundSize: '8px 8px',
+          }}
+        >
+          <div className="flex items-center justify-between text-[12px] font-bold tracking-[0.2em] uppercase" style={{ fontFamily: '"JetBrains Mono", monospace' }}>
+            <span>RISO · PRESS</span>
+            <span>{dateText || 'NO. 20'}</span>
+          </div>
+          <div
+            className="text-[28px] font-extrabold uppercase leading-none tracking-tight my-auto"
+            style={{ fontFamily: '"Bricolage Grotesque", sans-serif' }}
+          >
+            {title || 'LIMITED PRINT'}
+          </div>
+          {subtitle && (
+            <div className="text-[14px] font-semibold leading-snug" style={{ color: accentColor || '#1e3a6d', fontFamily: '"Bricolage Grotesque", sans-serif' }}>
+              {subtitle}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // 15. V7 JAPANESE VERTICAL OBI BOOK-BAND STRIP (Tokyo Risograph Press exclusive!)
+  if (variant === 'vertical-obi') {
+    return (
+      <div
+        className="w-full h-full py-5 px-2.5 flex flex-col items-center justify-between shadow-[0_14px_26px_rgba(24,28,44,0.22)] border-y-4"
+        style={{
+          backgroundColor: bgColor || '#d94832',
+          color: textColor || '#f6f0e4',
+          borderColor: accentColor || '#1e3a6d',
+        }}
+      >
+        <span className="text-[12px] font-bold tracking-[0.22em] font-mono opacity-85">{dateText || '26'}</span>
+        <div
+          className="text-[22px] font-extrabold tracking-[0.24em] uppercase whitespace-nowrap"
+          style={{
+            writingMode: 'vertical-rl',
+            textOrientation: 'mixed',
+            fontFamily: '"Bricolage Grotesque", sans-serif',
+          }}
+        >
+          {title || 'TOKYO PRESS · EDITION'}
+        </div>
+        <span className="w-4 h-4 rounded-full border-2 border-current opacity-80" />
+      </div>
+    );
+  }
+
+  // 16. V7 ARCHITECTURAL DRAFTING SCALE RULER (Swiss Architectural Grid exclusive!)
+  if (variant === 'drafting-scale') {
+    const ticks = 24;
+    return (
+      <div
+        className="w-full h-full px-4 py-2 flex flex-col justify-between border"
+        style={{
+          backgroundColor: bgColor || '#f0eee8',
+          borderColor: textColor || '#18191c',
+          color: textColor || '#18191c',
+          fontFamily: '"IBM Plex Mono", monospace',
+        }}
+      >
+        <div className="flex items-center justify-between text-[11px] font-bold tracking-[0.18em] uppercase">
+          <span style={{ color: accentColor || '#d12c20' }}>{title || 'SCALE 1:100'}</span>
+          <span>{subtitle || 'SWISS GRID · MM'}</span>
+          <span>{dateText || 'FIG. 20'}</span>
+        </div>
+        <div className="flex items-end justify-between h-[24px] border-t border-current pt-1">
+          {Array.from({ length: ticks }, (_, i) => (
+            <div
+              key={i}
+              className="w-[1.5px] bg-current"
+              style={{ height: i % 5 === 0 ? '100%' : i % 2 === 0 ? '60%' : '35%' }}
+            />
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  // 17. V7 SWISS SPECIFICATION MATRIX TABLE (Swiss Architectural Grid exclusive!)
+  if (variant === 'spec-table') {
+    const isDark = isDarkHex(bgColor || '#f2f0ea');
+    const ruleCol = isDark ? 'rgba(240,238,232,0.22)' : 'rgba(24,25,28,0.20)';
+    const rows =
+      items.length > 0
+        ? items
+        : [
+            { label: 'SERIES', value: 'ARCHIVE 2026' },
+            { label: 'FORMAT', value: '1080 × 1350' },
+            { label: 'SYSTEM', value: '5:7 ASYMMETRIC' },
+            { label: 'STATUS', value: 'VERIFIED' },
+          ];
+    return (
+      <div
+        className="w-full h-full p-4 flex flex-col justify-between border-t-[4px] border-x border-b shadow-[0_12px_24px_rgba(0,0,0,0.16)]"
+        style={{
+          backgroundColor: bgColor || '#f2f0ea',
+          borderTopColor: accentColor || (isDark ? '#ff5b4d' : '#d12c20'),
+          borderColor: ruleCol,
+          color: textColor || (isDark ? '#efede7' : '#18191c'),
+          fontFamily: '"IBM Plex Mono", monospace',
+        }}
+      >
+        <div className="flex items-center justify-between pb-2 border-b" style={{ borderColor: ruleCol }}>
+          <span className="text-[13px] font-bold uppercase tracking-[0.18em]">{title || 'INDEX SPEC'}</span>
+          <span className="text-[11px] font-bold" style={{ color: accentColor || (isDark ? '#ff5b4d' : '#d12c20') }}>
+            {dateText || 'REV. 20'}
+          </span>
+        </div>
+        <div className="my-auto">
+          {rows.map((r, i) => (
+            <div
+              key={i}
+              className="py-1.5 flex items-center justify-between gap-2 text-[12px]"
+              style={i > 0 ? { borderTop: `1px solid ${ruleCol}` } : undefined}
+            >
+              <span className="opacity-75 uppercase">{r.label}</span>
+              <span className="font-bold text-right truncate">{r.value}</span>
+            </div>
+          ))}
+        </div>
+        {subtitle && <div className="text-[11px] opacity-75 pt-1 truncate">{subtitle}</div>}
+      </div>
+    );
+  }
+
+  // 18. VINTAGE TICKET STUB / BOARDING PASS (Fixed clean vertical layout — zero text collision!)
   return (
     <div
       className="w-full h-full relative rounded-[12px] flex overflow-hidden shadow-[0_16px_34px_rgba(0,0,0,0.28)] border border-stone-900/15"

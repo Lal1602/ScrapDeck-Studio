@@ -1,4 +1,5 @@
-import { MediaAsset, SceneElement } from '../types/scene';
+import { MediaAsset, PhotoFrameElement, SceneElement } from '../types/scene';
+import { getFrameInnerBounds, resolveAdaptiveBentoLayout } from './adaptiveGrid';
 
 export interface AnalyzedColor {
   hue: number;
@@ -135,6 +136,83 @@ interface SlotTarget {
 }
 
 /**
+ * Accurately computes the inner aspect ratio (width / height) of any slot inside all 27 PhotoFrame variants,
+ * automatically reflecting the Pinterest Adaptive Grid Re-Flow when `mediaMap` is provided!
+ */
+export function estimateSlotAspectRatio(
+  el: PhotoFrameElement,
+  idx: number,
+  mediaMap?: Record<string, MediaAsset>
+): number {
+  const slotCount = Math.max(1, el.slots.length);
+  let targetRatio = el.width / Math.max(1, el.height);
+
+  if (el.variant === 'photobooth') {
+    targetRatio = (el.width * 0.88) / Math.max(1, (el.height * 0.84) / slotCount);
+  } else if (el.variant === 'filmstrip') {
+    targetRatio =
+      el.width >= el.height
+        ? ((el.width - 36) / slotCount) / Math.max(1, el.height * 0.72)
+        : (el.width * 0.72) / Math.max(1, (el.height - 36) / slotCount);
+  } else if (el.variant === 'polaroid') {
+    targetRatio = Math.max(40, el.width - 36) / Math.max(40, el.height - 108);
+  } else if (el.variant === 'postage-stamp') {
+    targetRatio = (el.width * 0.836) / Math.max(1, el.height * 0.78);
+  } else if (el.variant === 'postcard' || el.variant === 'wax-seal-card') {
+    // Auto-Flip Split Card: horizontal wide card splits photo left (58%); vertical card flips to top bookplate photo (62%)!
+    targetRatio =
+      el.width >= el.height * 1.05
+        ? (el.width * 0.56) / Math.max(40, el.height * 0.88)
+        : (el.width * 0.88) / Math.max(40, el.height * 0.6);
+  } else if (el.variant === 'digicam') {
+    targetRatio = 1.33;
+  } else if (el.variant === 'crt-monitor') {
+    targetRatio = 1.28;
+  } else if (el.variant === 'airdrop') {
+    targetRatio = (el.width * 0.92) / Math.max(1, el.height * 0.68);
+  } else if (el.variant === 'arch-niche' || el.variant === 'airplane-window') {
+    targetRatio = (el.width * 0.86) / Math.max(40, el.height * 0.82);
+  } else if (el.variant === 'macos-window') {
+    const innerW = Math.max(80, el.width - 32);
+    const innerH = Math.max(80, el.height - 76);
+    if (slotCount >= 6) {
+      targetRatio = (innerW / 3) / Math.max(1, innerH / 2);
+    } else {
+      targetRatio =
+        idx < 2
+          ? (innerW / 2) / Math.max(1, innerH * 0.52)
+          : (innerW / 3) / Math.max(1, innerH * 0.44);
+    }
+  } else if (el.variant === 'phone-mockup') {
+    const rows = slotCount >= 6 ? 3 : 2;
+    targetRatio = (el.width * 0.44) / Math.max(1, (el.height * 0.76) / rows);
+  } else if (el.variant === 'spiral-notebook') {
+    const pageW = Math.max(80, (el.width - 52) / 2 - 58);
+    const pageH = Math.max(80, el.height * 0.76);
+    if (slotCount >= 6) {
+      targetRatio =
+        idx === 0 || idx === 5
+          ? pageW / Math.max(1, pageH * 0.48)
+          : (pageW / 2) / Math.max(1, pageH * 0.48);
+    } else {
+      targetRatio = pageW / Math.max(1, pageH * 0.46);
+    }
+  } else {
+    // All adaptive Asymmetric Bento multi-slot & single-slot frames
+    const cells = resolveAdaptiveBentoLayout(el, mediaMap);
+    const cell = cells.find((c) => c.slotIndex === idx) ?? cells[0];
+    const { innerW, innerH } = getFrameInnerBounds(el);
+    if (cell) {
+      const cellW = Math.max(28, cell.w * innerW - 8);
+      const cellH = Math.max(28, cell.h * innerH - 8);
+      targetRatio = cellW / cellH;
+    }
+  }
+
+  return Math.max(0.25, Math.min(3.5, targetRatio));
+}
+
+/**
  * Collects all photo-fillable slots across the scene sorted cleanly left-to-right (slide 1 -> 20)
  */
 export function collectFillableSlots(
@@ -157,76 +235,14 @@ export function collectFillableSlots(
         });
       }
     } else if (el.kind === 'photoFrame') {
-      const slotCount = el.slots.length;
       el.slots.forEach((slot, idx) => {
         if (onlyEmpty && slot.mediaId) return;
-        // Estimate accurate individual sub-slot aspect ratio from frame geometry & variant
-        let targetRatio = el.width / Math.max(1, el.height);
-        if (el.variant === 'mini-grid') {
-          const headerH = el.caption ? 34 : 0;
-          const innerW = Math.max(40, el.width - 28);
-          const innerH = Math.max(40, el.height - 28 - headerH);
-          if (el.gridLayout === '1x4' || el.gridLayout === '1x3') {
-            targetRatio = innerW / Math.max(1, innerH / slotCount);
-          } else if (el.gridLayout === '2x3') {
-            targetRatio = (innerW / 2) / Math.max(1, innerH / 3);
-          } else {
-            targetRatio = (innerW / 2) / Math.max(1, innerH / 2);
-          }
-        } else if (el.variant === 'photobooth') {
-          targetRatio = (el.width * 0.88) / Math.max(1, (el.height * 0.84) / slotCount);
-        } else if (el.variant === 'filmstrip') {
-          targetRatio =
-            el.width > el.height
-              ? ((el.width - 36) / slotCount) / Math.max(1, el.height * 0.72)
-              : (el.width * 0.72) / Math.max(1, (el.height - 36) / slotCount);
-        } else if (el.variant === 'polaroid') {
-          targetRatio = Math.max(40, el.width - 36) / Math.max(40, el.height - 108);
-        } else if (el.variant === 'postage-stamp') {
-          targetRatio = (el.width * 0.836) / Math.max(1, el.height * 0.78);
-        } else if (el.variant === 'postcard') {
-          targetRatio = (el.width * 0.56) / Math.max(1, el.height * 0.88);
-        } else if (el.variant === 'digicam') {
-          targetRatio = 1.33;
-        } else if (el.variant === 'crt-monitor') {
-          targetRatio = 1.28;
-        } else if (el.variant === 'airdrop') {
-          targetRatio = (el.width * 0.92) / Math.max(1, el.height * 0.68);
-        } else if (el.variant === 'macos-window') {
-          const innerW = Math.max(80, el.width - 32);
-          const innerH = Math.max(80, el.height - 76);
-          if (slotCount >= 6) {
-            targetRatio = (innerW / 3) / Math.max(1, innerH / 2);
-          } else {
-            targetRatio =
-              idx < 2
-                ? (innerW / 2) / Math.max(1, innerH * 0.52)
-                : (innerW / 3) / Math.max(1, innerH * 0.44);
-          }
-        } else if (el.variant === 'phone-mockup') {
-          const rows = slotCount >= 6 ? 3 : 2;
-          targetRatio = (el.width * 0.44) / Math.max(1, (el.height * 0.76) / rows);
-        } else if (el.variant === 'spiral-notebook') {
-          const pageW = Math.max(80, (el.width - 52) / 2 - 58);
-          const pageH = Math.max(80, el.height * 0.76);
-          if (slotCount >= 6) {
-            // Slots 0 & 5 are wide landscape anchors; slots 1,2,3,4 are paired balanced frames
-            targetRatio =
-              idx === 0 || idx === 5
-                ? pageW / Math.max(1, pageH * 0.48)
-                : (pageW / 2) / Math.max(1, pageH * 0.48);
-          } else {
-            // 4-slot notebook uses 2 stacked landscape-friendly photos per page
-            targetRatio = pageW / Math.max(1, pageH * 0.46);
-          }
-        }
-
         targets.push({
           elementId: el.id,
           slotIndex: idx,
           x: el.x + idx * 12,
           y: el.y,
-          targetRatio,
+          targetRatio: estimateSlotAspectRatio(el, idx),
           isBackground: false,
         });
       });
@@ -347,7 +363,7 @@ export function computeSmartAssignments(
     });
   }
 
-  // Step 3: Windowed aspect-ratio matching for foreground frames
+  // Step 3: Orientation-Pure Frame Clustering + Windowed Aspect-Ratio Matching
   if (fgTargets.length === 0) return assignments;
 
   const pool: MediaAsset[] = [];
@@ -357,53 +373,141 @@ export function computeSmartAssignments(
   const available = pool.slice(0, Math.max(fgTargets.length, ordered.length));
   const usedIndices = new Set<number>();
 
-  // Window size controls how far ahead we look for a clean aspect-ratio match while preserving story/color sequence
+  // Helper to classify photo orientation cleanly
+  const classifyOrient = (ratio: number): 'portrait' | 'square' | 'landscape' => {
+    if (ratio < 0.9) return 'portrait';
+    if (ratio > 1.12) return 'landscape';
+    return 'square';
+  };
+
+  // Group foreground slots by parent element so multi-slot frames get cohesive, orientation-pure photo cohorts!
+  const frameGroups: Array<{ elementId: string; slots: SlotTarget[] }> = [];
+  const groupMap = new Map<string, { elementId: string; slots: SlotTarget[] }>();
+  for (const t of fgTargets) {
+    let g = groupMap.get(t.elementId);
+    if (!g) {
+      g = { elementId: t.elementId, slots: [] };
+      groupMap.set(t.elementId, g);
+      frameGroups.push(g);
+    }
+    g.slots.push(t);
+  }
+
+  // Build quick element lookup so we know which multi-slot frames can adapt cleanly to portrait vs landscape cohorts
+  const elementById = new Map<string, SceneElement>();
+  for (const el of elements) elementById.set(el.id, el);
+
   const windowSize =
     mode === 'shuffle' || mode === 'ratio-fit'
       ? available.length
-      : Math.min(22, Math.max(10, Math.floor(ordered.length / 4)));
+      : Math.min(28, Math.max(12, Math.floor(ordered.length / 3)));
   const ratioWeight = mode === 'ratio-fit' ? 3.2 : 2.1;
-  const orientPenaltyWeight = mode === 'ratio-fit' ? 0.95 : 0.6;
-  const orderWeight = mode === 'ratio-fit' ? 0.002 : mode === 'shuffle' ? 0.01 : 0.045;
+  const orientPenaltyWeight = mode === 'ratio-fit' ? 1.15 : 0.7;
+  const orderWeight = mode === 'ratio-fit' ? 0.002 : mode === 'shuffle' ? 0.01 : 0.04;
+
+  const countRemainingByOrient = () => {
+    let portrait = 0;
+    let landscape = 0;
+    let square = 0;
+    for (let i = 0; i < available.length; i++) {
+      if (usedIndices.has(i)) continue;
+      const o = classifyOrient(available[i].aspectRatio || 1);
+      if (o === 'portrait') portrait++;
+      else if (o === 'landscape') landscape++;
+      else square++;
+    }
+    return { portrait, landscape, square };
+  };
 
   let cursor = 0;
-  for (const target of fgTargets) {
-    while (cursor < available.length && usedIndices.has(cursor)) {
-      cursor++;
-    }
-    let bestIdx = -1;
-    let bestCost = Number.POSITIVE_INFINITY;
-    let checked = 0;
+  for (const group of frameGroups) {
+    const isMultiSlot = group.slots.length >= 2;
+    const parentEl = elementById.get(group.elementId);
+    const isAdaptiveMulti =
+      isMultiSlot &&
+      parentEl?.kind === 'photoFrame' &&
+      parentEl.variant !== 'photobooth' &&
+      parentEl.variant !== 'filmstrip' &&
+      parentEl.variant !== 'spiral-notebook' &&
+      parentEl.variant !== 'macos-window' &&
+      parentEl.variant !== 'phone-mockup';
 
-    const targetIsLand = target.targetRatio > 1.12;
-    const targetIsPort = target.targetRatio < 0.9;
+    // Choose a pure cohort orientation for adaptive multi-slot frames whenever enough same-orientation photos remain!
+    let preferredCohort: 'portrait' | 'landscape' | null = null;
+    if (isMultiSlot && (mode === 'ratio-fit' || mode === 'chronological')) {
+      const rem = countRemainingByOrient();
+      const avgTargetRatio =
+        group.slots.reduce((sum, s) => sum + s.targetRatio, 0) / Math.max(1, group.slots.length);
+      const frameLikesLand = avgTargetRatio > 1.05;
+      const needed = group.slots.length;
 
-    for (let i = cursor; i < available.length && checked < windowSize; i++) {
-      if (usedIndices.has(i)) continue;
-      checked++;
-      const photo = available[i];
-      const photoRatio = Math.max(0.25, photo.aspectRatio || 1);
-      // Log ratio distance treats 2:1 vs 1:2 symmetrically
-      const ratioPenalty = Math.abs(Math.log(photoRatio / Math.max(0.25, target.targetRatio)));
-      // Explicit penalty when trying to stuff landscape into portrait slot or vice-versa
-      const photoIsLand = photoRatio > 1.12;
-      const photoIsPort = photoRatio < 0.9;
-      const orientMismatch = (targetIsLand && photoIsPort) || (targetIsPort && photoIsLand) ? 1 : 0;
-
-      const orderPenalty = (checked - 1) * orderWeight;
-      const cost = ratioPenalty * ratioWeight + orientMismatch * orientPenaltyWeight + orderPenalty;
-      if (cost < bestCost) {
-        bestCost = cost;
-        bestIdx = i;
+      if (isAdaptiveMulti) {
+        // Adaptive multi-slot frames can flip seamlessly to match whichever pure cohort can fill ALL slots cleanly!
+        if (frameLikesLand && rem.landscape >= needed) {
+          preferredCohort = 'landscape';
+        } else if (!frameLikesLand && rem.portrait >= needed) {
+          preferredCohort = 'portrait';
+        } else if (rem.portrait >= needed && rem.portrait >= rem.landscape) {
+          preferredCohort = 'portrait';
+        } else if (rem.landscape >= needed) {
+          preferredCohort = 'landscape';
+        }
+      } else {
+        // Non-adaptive multi-slot frames prefer their natural orientation if available
+        if (frameLikesLand && rem.landscape >= needed) preferredCohort = 'landscape';
+        else if (!frameLikesLand && rem.portrait >= needed) preferredCohort = 'portrait';
       }
     }
 
-    if (bestIdx === -1) {
-      bestIdx = cursor % available.length;
+    for (const target of group.slots) {
+      while (cursor < available.length && usedIndices.has(cursor)) {
+        cursor++;
+      }
+      let bestIdx = -1;
+      let bestCost = Number.POSITIVE_INFINITY;
+      let checked = 0;
+
+      const desiredRatio =
+        preferredCohort === 'portrait'
+          ? 0.68
+          : preferredCohort === 'landscape'
+            ? 1.45
+            : target.targetRatio;
+      const targetIsLand = desiredRatio > 1.12;
+      const targetIsPort = desiredRatio < 0.9;
+
+      for (let i = cursor; i < available.length && checked < windowSize; i++) {
+        if (usedIndices.has(i)) continue;
+        checked++;
+        const photo = available[i];
+        const photoRatio = Math.max(0.25, photo.aspectRatio || 1);
+        const photoOrient = classifyOrient(photoRatio);
+
+        const ratioPenalty = Math.abs(Math.log(photoRatio / Math.max(0.25, desiredRatio)));
+        const orientMismatch =
+          (targetIsLand && photoOrient === 'portrait') || (targetIsPort && photoOrient === 'landscape') ? 1 : 0;
+        // Strong cohort cohesion bonus so a 6-slot frame stays 100% same-orientation (no lone square/landscape spoiler!)
+        const cohortMismatch =
+          preferredCohort !== null && photoOrient !== preferredCohort ? (photoOrient === 'square' ? 0.65 : 1.8) : 0;
+
+        const orderPenalty = (checked - 1) * orderWeight;
+        const cost =
+          ratioPenalty * ratioWeight +
+          orientMismatch * orientPenaltyWeight +
+          cohortMismatch * 2.2 +
+          orderPenalty;
+        if (cost < bestCost) {
+          bestCost = cost;
+          bestIdx = i;
+        }
+      }
+
+      if (bestIdx === -1) {
+        bestIdx = cursor % available.length;
+      }
+      usedIndices.add(bestIdx);
+      assignments.set(`${target.elementId}::${target.slotIndex}`, available[bestIdx].id);
     }
-    usedIndices.add(bestIdx);
-    const key = `${target.elementId}::${target.slotIndex}`;
-    assignments.set(key, available[bestIdx].id);
   }
 
   return assignments;

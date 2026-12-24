@@ -209,7 +209,87 @@ export const TextView: React.FC<TextViewProps> = ({ element }) => {
     );
   }
 
-  // 7. STANDARD EDITORIAL / STREET TYPOGRAPHY
+  // 7. V7 VERTICAL MARGIN TYPOGRAPHY (Tokyo Risograph & Swiss Editorial margin index!)
+  if (variant === 'vertical-margin') {
+    return (
+      <div
+        className="w-full h-full flex items-center justify-center select-none overflow-visible"
+        style={{
+          writingMode: 'vertical-rl',
+          textOrientation: 'mixed',
+          fontFamily,
+          fontSize: `${fontSize}px`,
+          fontWeight,
+          color,
+          letterSpacing: `${Math.max(3, letterSpacing)}px`,
+          lineHeight: 1.05,
+        }}
+      >
+        {content}
+      </div>
+    );
+  }
+
+  // 8. V7 GIANT EDITORIAL NUMERAL (Monolith Gallery & Swiss Architectural deliberate overlap!)
+  if (variant === 'editorial-numeral') {
+    return (
+      <div
+        className={`w-full h-full flex flex-col justify-center ${
+          align === 'right' ? 'items-end' : align === 'center' ? 'items-center' : 'items-start'
+        } select-none`}
+      >
+        <div
+          style={{
+            fontFamily,
+            fontSize: `${fontSize}px`,
+            fontWeight,
+            color,
+            lineHeight: 0.88,
+            letterSpacing: `${letterSpacing - 2}px`,
+            fontVariantNumeric: 'tabular-nums',
+          }}
+        >
+          {content}
+        </div>
+        <div
+          className="mt-2 h-[2px] w-[72%]"
+          style={{ backgroundColor: strokeColor || color, opacity: 0.55 }}
+        />
+      </div>
+    );
+  }
+
+  // 9. V7 EDITORIAL PULL-QUOTE WITH HAIRLINE VERTICAL RULE (Quiet Luxury / Herbarium / Riso!)
+  if (variant === 'editorial-pullquote') {
+    return (
+      <div
+        className="w-full h-full flex items-center select-none pl-5 border-l-[3px]"
+        style={{
+          borderColor: strokeColor || '#a68754',
+          backgroundColor: bgColor || 'transparent',
+          paddingRight: bgColor ? '18px' : undefined,
+          paddingTop: bgColor ? '14px' : undefined,
+          paddingBottom: bgColor ? '14px' : undefined,
+        }}
+      >
+        <div
+          className="italic whitespace-pre-wrap"
+          style={{
+            fontFamily,
+            fontSize: `${fontSize}px`,
+            fontWeight,
+            color,
+            lineHeight: lineHeight || 1.38,
+            textAlign: align,
+          }}
+        >
+          &ldquo;{content}&rdquo;
+        </div>
+      </div>
+    );
+  }
+
+  // 10. STANDARD EDITORIAL / STREET TYPOGRAPHY
   return (
     <div
       className={`w-full h-full flex items-center ${justify} select-none whitespace-pre-wrap`}

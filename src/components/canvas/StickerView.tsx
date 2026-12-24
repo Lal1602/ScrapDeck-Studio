@@ -721,6 +721,264 @@ export const StickerView: React.FC<StickerViewProps> = ({ element }) => {
           <path d="M 96 102 L 122 64" />
         </g>
       )}
+
+      {/* V7 HIGHCRAFT BESPOKE ENGRAVINGS & ARCHITECTURAL INSTRUMENTS */}
+      {variant === 'brass-rule' && (
+        <g fill="none" stroke={color || '#a68754'} strokeWidth="2.2">
+          <line x1="6" y1="70" x2="134" y2="70" />
+          <polygon points="70,62 78,70 70,78 62,70" fill={color || '#a68754'} />
+          <circle cx="14" cy="70" r="3" fill={color || '#a68754'} />
+          <circle cx="126" cy="70" r="3" fill={color || '#a68754'} />
+        </g>
+      )}
+
+      {variant === 'museum-seal' && (
+        <g fill="none" stroke={color || '#a68754'}>
+          <circle cx="70" cy="70" r="56" strokeWidth="1.6" />
+          <circle cx="70" cy="70" r="46" strokeWidth="1" strokeDasharray="3 3" />
+          <line x1="36" y1="70" x2="104" y2="70" strokeWidth="1.2" />
+          <text x="70" y="61" textAnchor="middle" fontSize="13" fontWeight="600" letterSpacing="3" fill={color || '#a68754'} fontFamily="IBM Plex Mono, monospace">
+            ATELIER
+          </text>
+          <text x="70" y="88" textAnchor="middle" fontSize="12" letterSpacing="2.5" fill={color || '#a68754'} fontFamily="IBM Plex Mono, monospace">
+            ED. 2026
+          </text>
+        </g>
+      )}
+
+      {variant === 'botanical-fern' && (
+        <g fill="none" stroke={color || '#2f4538'} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M 24 126 C 46 92, 74 56, 114 18" />
+          <path d="M 42 104 C 28 94, 24 82, 34 78 M 42 104 C 58 106, 70 98, 72 90" />
+          <path d="M 58 84 C 42 74, 38 60, 48 56 M 58 84 C 76 84, 88 76, 90 68" />
+          <path d="M 74 64 C 60 54, 56 42, 66 38 M 74 64 C 92 64, 102 56, 104 48" />
+          <path d="M 92 44 C 80 36, 78 26, 86 24 M 92 44 C 106 44, 114 38, 116 32" />
+        </g>
+      )}
+
+      {variant === 'botanical-leaf' && (
+        <g fill="none" stroke={color || '#2f4538'} strokeWidth="2.2" strokeLinecap="round">
+          <path d="M 24 118 C 30 62, 68 26, 118 22 C 114 74, 78 112, 24 118 Z" fill={secondaryColor || '#5b7261'} fillOpacity="0.14" />
+          <path d="M 18 124 L 114 26" />
+          <path d="M 48 94 L 46 68 M 66 76 L 64 50 M 84 58 L 82 38" strokeWidth="1.5" />
+          <path d="M 48 94 L 74 92 M 66 76 L 92 74 M 84 58 L 104 56" strokeWidth="1.5" />
+        </g>
+      )}
+
+      {variant === 'compass-rose' && (
+        <g fill="none" stroke={color || '#2f4538'} strokeWidth="1.8">
+          <circle cx="70" cy="70" r="46" strokeDasharray="3 4" />
+          <polygon points="70,12 79,61 128,70 79,79 70,128 61,79 12,70 61,61" fill={color || '#2f4538'} fillOpacity="0.12" />
+          <polygon points="70,18 76,70 64,70" fill={color || '#2f4538'} />
+          <circle cx="70" cy="70" r="4" fill={secondaryColor || '#8b5e3c'} />
+        </g>
+      )}
+
+      {variant === 'scale-ruler' && (
+        <g fill="none" stroke={color || '#2f4538'} strokeWidth="1.8">
+          <line x1="8" y1="74" x2="132" y2="74" />
+          {Array.from({ length: 13 }, (_, i) => {
+            const x = 10 + i * 10;
+            const h = i % 4 === 0 ? 22 : i % 2 === 0 ? 14 : 8;
+            return <line key={i} x1={x} y1={74 - h} x2={x} y2={74} />;
+          })}
+        </g>
+      )}
+
+      {variant === 'riso-crop-marks' && (
+        <g fill="none" strokeWidth="2.4" strokeLinecap="square">
+          <path d="M 14 40 V 14 H 40 M 100 14 H 126 V 40 M 126 100 V 126 H 100 M 40 126 H 14 V 100" stroke={color || '#1e3a6d'} />
+          <path d="M 56 70 H 84 M 70 56 V 84" stroke={secondaryColor || '#d94832'} />
+          <circle cx="70" cy="70" r="10" stroke={secondaryColor || '#d94832'} strokeWidth="1.8" />
+        </g>
+      )}
+
+      {variant === 'riso-halftone-orb' && (
+        <g>
+          <circle cx="64" cy="64" r="46" fill={color || '#d94832'} fillOpacity="0.82" />
+          <circle cx="78" cy="76" r="44" fill="none" stroke={secondaryColor || '#1e3a6d'} strokeWidth="3.5" strokeDasharray="6 5" />
+          <circle cx="78" cy="76" r="24" fill={secondaryColor || '#1e3a6d'} fillOpacity="0.22" />
+        </g>
+      )}
+
+      {variant === 'swiss-crosshair' && (
+        <g fill="none" stroke={color || '#d12c20'} strokeWidth="2.5">
+          <line x1="70" y1="10" x2="70" y2="130" />
+          <line x1="10" y1="70" x2="130" y2="70" />
+          <circle cx="70" cy="70" r="26" stroke={secondaryColor || '#18191c'} strokeWidth="2" />
+          <rect x="64" y="64" width="12" height="12" fill={color || '#d12c20'} stroke="none" />
+        </g>
+      )}
+
+      {variant === 'swiss-axis-arrow' && (
+        <g fill="none" stroke={color || '#18191c'} strokeWidth="3" strokeLinecap="square">
+          <line x1="12" y1="70" x2="122" y2="70" />
+          <polyline points="98,48 124,70 98,92" stroke={secondaryColor || '#d12c20'} strokeWidth="3.5" />
+          <line x1="12" y1="54" x2="12" y2="86" />
+        </g>
+      )}
+
+      {/* V8 12 SOVEREIGN EDITORIAL COLLECTOR ORNAMENTS */}
+      {variant === 'monolith-arch-line' && (
+        <g fill="none" stroke={color || '#cca967'} strokeLinecap="round">
+          <path d="M 24 128 V 68 A 46 46 0 0 1 116 68 V 128" strokeWidth="1.9" />
+          <path d="M 34 128 V 69 A 36 36 0 0 1 106 69 V 128" strokeWidth="1.1" strokeDasharray="3 4" opacity="0.82" />
+          <line x1="14" y1="128" x2="126" y2="128" strokeWidth="1.6" />
+          <polygon points="70,12 73,20 81,23 73,26 70,34 67,26 59,23 67,20" fill={color || '#cca967'} stroke="none" />
+        </g>
+      )}
+
+      {variant === 'monolith-corner-frame' && (
+        <g fill="none" stroke={color || '#cca967'} strokeLinecap="square">
+          <path d="M 16 118 V 16 H 118" strokeWidth="2.4" />
+          <path d="M 28 96 V 28 H 96" strokeWidth="1.1" opacity="0.72" />
+          <polygon points="16,10 22,16 16,22 10,16" fill={color || '#cca967'} stroke="none" />
+          <circle cx="118" cy="16" r="2.8" fill={color || '#cca967'} stroke="none" />
+          <circle cx="16" cy="118" r="2.8" fill={color || '#cca967'} stroke="none" />
+        </g>
+      )}
+
+      {variant === 'monolith-plinth-tag' && (
+        <g fill="none" stroke={color || '#cca967'}>
+          <rect x="10" y="34" width="120" height="72" strokeWidth="1.8" />
+          <rect x="16" y="40" width="108" height="60" strokeWidth="0.9" opacity="0.7" />
+          <line x1="28" y1="70" x2="112" y2="70" strokeWidth="0.9" opacity="0.6" />
+          <text x="70" y="61" textAnchor="middle" fontSize="11" fontWeight="600" letterSpacing="3.2" fill={color || '#cca967'} fontFamily="IBM Plex Mono, monospace" stroke="none">
+            ATELIER
+          </text>
+          <text x="70" y="88" textAnchor="middle" fontSize="12" fontWeight="500" letterSpacing="2.8" fill={secondaryColor || '#f0e7d6'} fontFamily="Cormorant Garamond, Georgia, serif" stroke="none">
+            MMXXVI
+          </text>
+        </g>
+      )}
+
+      {variant === 'botanical-pressed-flower' && (
+        <g fill="none" stroke={color || '#213328'} strokeLinecap="round" strokeLinejoin="round">
+          <path d="M 68 132 C 66 102, 70 78, 72 52" strokeWidth="2.2" />
+          <path d="M 68 104 C 46 98, 36 86, 44 78 C 54 84, 62 94, 68 104 Z" fill={color || '#213328'} fillOpacity="0.12" strokeWidth="1.7" />
+          <path d="M 70 92 C 92 86, 102 74, 94 66 C 84 72, 76 82, 70 92 Z" fill={color || '#213328'} fillOpacity="0.12" strokeWidth="1.7" />
+          <g transform="translate(72, 42)" strokeWidth="1.8">
+            <ellipse cx="0" cy="-16" rx="7" ry="13" fill={secondaryColor || '#9e422f'} fillOpacity="0.14" />
+            <ellipse cx="15" cy="-5" rx="7" ry="13" transform="rotate(72 15 -5)" fill={secondaryColor || '#9e422f'} fillOpacity="0.14" />
+            <ellipse cx="10" cy="13" rx="7" ry="13" transform="rotate(144 10 13)" fill={secondaryColor || '#9e422f'} fillOpacity="0.14" />
+            <ellipse cx="-10" cy="13" rx="7" ry="13" transform="rotate(-144 -10 13)" fill={secondaryColor || '#9e422f'} fillOpacity="0.14" />
+            <ellipse cx="-15" cy="-5" rx="7" ry="13" transform="rotate(-72 -15 -5)" fill={secondaryColor || '#9e422f'} fillOpacity="0.14" />
+            <circle cx="0" cy="0" r="5" fill={secondaryColor || '#9e422f'} stroke="none" />
+          </g>
+        </g>
+      )}
+
+      {variant === 'botanical-moth' && (
+        <g fill="none" stroke={color || '#213328'} strokeLinecap="round" strokeLinejoin="round">
+          <path d="M 70 36 L 70 108" strokeWidth="3.2" />
+          <path d="M 66 42 C 58 26, 48 22, 42 24 M 74 42 C 82 26, 92 22, 98 24" strokeWidth="1.6" />
+          <path d="M 68 54 C 42 30, 14 40, 18 68 C 22 86, 46 84, 68 74" fill={color || '#213328'} fillOpacity="0.12" strokeWidth="2.1" />
+          <path d="M 72 54 C 98 30, 126 40, 122 68 C 118 86, 94 84, 72 74" fill={color || '#213328'} fillOpacity="0.12" strokeWidth="2.1" />
+          <path d="M 68 78 C 46 82, 30 98, 42 114 C 52 122, 64 108, 68 96" fill={secondaryColor || '#9e422f'} fillOpacity="0.14" strokeWidth="1.9" />
+          <path d="M 72 78 C 94 82, 110 98, 98 114 C 88 122, 76 108, 72 96" fill={secondaryColor || '#9e422f'} fillOpacity="0.14" strokeWidth="1.9" />
+          <circle cx="38" cy="62" r="5.5" fill={secondaryColor || '#9e422f'} fillOpacity="0.65" strokeWidth="1.2" />
+          <circle cx="102" cy="62" r="5.5" fill={secondaryColor || '#9e422f'} fillOpacity="0.65" strokeWidth="1.2" />
+        </g>
+      )}
+
+      {variant === 'botanical-wax-seal' && (
+        <g>
+          <path
+            d="M 70 14 C 82 12, 96 18, 106 28 C 118 38, 126 52, 124 68 C 128 84, 120 100, 108 110 C 96 122, 82 128, 66 125 C 50 128, 34 120, 24 106 C 14 94, 12 78, 16 62 C 14 46, 24 30, 38 22 C 50 14, 60 15, 70 14 Z"
+            fill={color || '#9e422f'}
+            fillOpacity="0.92"
+          />
+          <circle cx="70" cy="70" r="39" fill="none" stroke={secondaryColor || '#f2ecdd'} strokeWidth="1.6" strokeOpacity="0.72" />
+          <circle cx="70" cy="70" r="32" fill="none" stroke={secondaryColor || '#f2ecdd'} strokeWidth="1" strokeDasharray="3 3" strokeOpacity="0.58" />
+          <path d="M 70 90 C 70 74, 70 60, 70 48 M 70 76 C 58 72, 54 64, 60 60 M 70 74 C 82 70, 86 62, 80 58 M 70 62 C 62 58, 60 52, 66 49 M 70 62 C 78 58, 80 52, 74 49" fill="none" stroke={secondaryColor || '#f2ecdd'} strokeWidth="2.1" strokeLinecap="round" />
+        </g>
+      )}
+
+      {variant === 'riso-registration-bar' && (
+        <g>
+          <rect x="8" y="48" width="20" height="44" fill={color || '#1d3f7a'} fillOpacity="0.92" />
+          <rect x="32" y="48" width="20" height="44" fill={color || '#1d3f7a'} fillOpacity="0.55" />
+          <rect x="56" y="48" width="20" height="44" fill={secondaryColor || '#b52a19'} fillOpacity="0.9" />
+          <rect x="80" y="48" width="20" height="44" fill="#e8a838" fillOpacity="0.92" />
+          <g fill="none" stroke={color || '#1d3f7a'} strokeWidth="2">
+            <circle cx="118" cy="70" r="12" />
+            <line x1="102" y1="70" x2="134" y2="70" />
+            <line x1="118" y1="54" x2="118" y2="86" />
+          </g>
+        </g>
+      )}
+
+      {variant === 'riso-wave-ribbon' && (
+        <g fill="none" strokeLinecap="round">
+          <path d="M 8 76 Q 36 42, 68 72 T 132 68" stroke={secondaryColor || '#b52a19'} strokeWidth="6.5" opacity="0.82" />
+          <path d="M 10 66 Q 38 32, 70 62 T 134 58" stroke={color || '#1d3f7a'} strokeWidth="5.5" opacity="0.9" />
+          <path d="M 10 86 Q 38 52, 70 82 T 134 78" stroke="#e8a838" strokeWidth="2.4" strokeDasharray="3 7" />
+        </g>
+      )}
+
+      {variant === 'riso-burst-seal' && (
+        <g>
+          <polygon
+            points="70,12 80,32 102,20 98,44 124,44 108,64 128,78 104,86 114,110 88,104 84,128 66,112 48,128 46,104 20,108 32,86 10,74 30,62 16,40 42,44 40,20 60,32"
+            fill={secondaryColor || '#1d3f7a'}
+            fillOpacity="0.28"
+            transform="translate(5, 5)"
+          />
+          <polygon
+            points="70,12 80,32 102,20 98,44 124,44 108,64 128,78 104,86 114,110 88,104 84,128 66,112 48,128 46,104 20,108 32,86 10,74 30,62 16,40 42,44 40,20 60,32"
+            fill={color || '#b52a19'}
+          />
+          <text x="70" y="67" textAnchor="middle" fontSize="14" fontWeight="800" letterSpacing="1.8" fill="#f6f0e4" fontFamily="JetBrains Mono, monospace">
+            PRESS
+          </text>
+          <text x="70" y="84" textAnchor="middle" fontSize="11" fontWeight="700" letterSpacing="2" fill="#f6f0e4" fontFamily="JetBrains Mono, monospace">
+            ED.26
+          </text>
+        </g>
+      )}
+
+      {variant === 'swiss-dimension-line' && (
+        <g fill="none" stroke={color || '#18191c'} strokeWidth="2">
+          <line x1="10" y1="54" x2="10" y2="86" strokeWidth="2.4" />
+          <line x1="130" y1="54" x2="130" y2="86" strokeWidth="2.4" />
+          <line x1="10" y1="70" x2="130" y2="70" strokeWidth="1.8" />
+          <polyline points="22,62 12,70 22,78" stroke={secondaryColor || '#b82218'} strokeWidth="2.4" />
+          <polyline points="118,62 128,70 118,78" stroke={secondaryColor || '#b82218'} strokeWidth="2.4" />
+          <text x="70" y="56" textAnchor="middle" fontSize="12" fontWeight="700" letterSpacing="2" fill={color || '#18191c'} fontFamily="IBM Plex Mono, monospace" stroke="none">
+            1080 MM
+          </text>
+        </g>
+      )}
+
+      {variant === 'swiss-grid-matrix' && (
+        <g>
+          {Array.from({ length: 16 }, (_, idx) => {
+            const r = Math.floor(idx / 4);
+            const c = idx % 4;
+            const cx = 25 + c * 30;
+            const cy = 25 + r * 30;
+            const isHot = idx === 5 || idx === 10;
+            return isHot ? (
+              <rect key={idx} x={cx - 6} y={cy - 6} width="12" height="12" fill={secondaryColor || '#b82218'} />
+            ) : (
+              <circle key={idx} cx={cx} cy={cy} r="3.6" fill={color || '#18191c'} opacity="0.82" />
+            );
+          })}
+        </g>
+      )}
+
+      {variant === 'swiss-angle-arc' && (
+        <g fill="none" stroke={color || '#18191c'} strokeWidth="2.2" strokeLinecap="square">
+          <path d="M 24 116 L 24 24" />
+          <path d="M 24 116 L 116 116" />
+          <path d="M 24 44 A 72 72 0 0 1 96 116" stroke={secondaryColor || '#b82218'} strokeWidth="2.4" />
+          <path d="M 24 68 A 48 48 0 0 1 72 116" strokeWidth="1.2" strokeDasharray="4 4" />
+          <line x1="24" y1="116" x2="86" y2="54" strokeWidth="1.6" />
+          <text x="86" y="46" fontSize="13" fontWeight="700" fill={secondaryColor || '#b82218'} fontFamily="IBM Plex Mono, monospace" stroke="none">
+            45°
+          </text>
+        </g>
+      )}
     </svg>
   );
 };

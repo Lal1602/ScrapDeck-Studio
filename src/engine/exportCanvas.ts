@@ -6,7 +6,6 @@ import {
   DrawingElement,
   FilmFilter,
   MediaAsset,
-  OrnamentLevel,
   PhotoFrameElement,
   PhotoSlot,
   SceneElement,
@@ -31,6 +30,8 @@ import {
   mulberry32,
   Point,
 } from '../utils/geometry';
+import { isDarkHex, resolveAdaptiveBentoLayout, resolveFramePaperBg } from '../utils/adaptiveGrid';
+import { isElementVisibleAtOrnamentLevel } from '../templates/ornamentEngine';
 
 const RANSOM_PALETTE = [
   { bg: '#141518', fg: '#f8f6f1' },
@@ -158,7 +159,8 @@ function drawSlotCover(
   w: number,
   h: number,
   globalFilter: FilmFilter,
-  radius = 0
+  radius = 0,
+  paperBgColor = '#f4efe6'
 ) {
   ctx.save();
   if (radius > 0) {
@@ -194,10 +196,75 @@ function drawSlotCover(
   const iw = img.naturalWidth || img.width || 1;
   const ih = img.naturalHeight || img.height || 1;
 
-  if (slot.fitMode === 'contain') {
-    // Matte frame backing so full photo is visible without awkward cropping
-    ctx.fillStyle = '#141518';
+  if (slot.fitMode === 'editorial-mat') {
+    // Pinterest Archival Paper Mount: warm tactile paper matching parent frame + crisp print border + warm contact shadow + frosted mini-tape (0% black bars!)
+    const isDarkPaper = isDarkHex(paperBgColor);
+    ctx.save();
+    ctx.filter = 'none';
+    ctx.fillStyle = paperBgColor;
     ctx.fillRect(x, y, w, h);
+
+    // Subtle paper grain dots
+    ctx.fillStyle = isDarkPaper ? 'rgba(255,250,240,0.06)' : 'rgba(96,84,68,0.09)';
+    for (let gx = x + 7; gx < x + w; gx += 14) {
+      for (let gy = y + 7; gy < y + h; gy += 14) {
+        ctx.fillRect(gx, gy, 1.5, 1.5);
+      }
+    }
+
+    // Recessed archival hairline frame
+    const hairX = Math.max(4, Math.round(w * 0.04));
+    const hairY = Math.max(4, Math.round(h * 0.04));
+    ctx.strokeStyle = isDarkPaper ? 'rgba(244,238,226,0.16)' : 'rgba(122,108,88,0.22)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(x + hairX, y + hairY, Math.max(2, w - hairX * 2), Math.max(2, h - hairY * 2));
+
+    const padX = Math.max(8, Math.round(w * 0.07));
+    const padY = Math.max(8, Math.round(h * 0.07));
+    const innerW = Math.max(12, w - padX * 2);
+    const innerH = Math.max(12, h - padY * 2);
+    const scaleContain = Math.min(innerW / iw, innerH / ih);
+    const drawW = iw * scaleContain;
+    const drawH = ih * scaleContain;
+    const dx = x + (w - drawW) * 0.5;
+    const dy = y + (h - drawH) * 0.5;
+
+    // Warm contact drop shadow + tight warm-white physical print border
+    ctx.shadowColor = isDarkPaper ? 'rgba(0, 0, 0, 0.42)' : 'rgba(42, 35, 26, 0.22)';
+    ctx.shadowBlur = 16;
+    ctx.shadowOffsetY = 6;
+    ctx.fillStyle = isDarkPaper ? '#f2ede4' : '#fffdf9';
+    ctx.fillRect(dx - 3, dy - 3, drawW + 6, drawH + 6);
+    ctx.restore();
+
+    ctx.save();
+    if (cssFilter !== 'none') ctx.filter = cssFilter;
+    ctx.drawImage(img, dx, dy, drawW, drawH);
+    ctx.restore();
+
+    // Delicate frosted archival mini-tape at top center
+    const tapeW = Math.max(24, Math.min(54, Math.round(w * 0.3)));
+    drawMiniTape(
+      ctx,
+      x + w * 0.5,
+      y + Math.max(8, h * 0.05),
+      tapeW,
+      11,
+      -2,
+      isDarkPaper ? 'rgba(244,238,226,0.42)' : 'rgba(218,206,186,0.68)'
+    );
+
+    ctx.restore();
+    return;
+  }
+
+  if (slot.fitMode === 'contain') {
+    // Harmonized paper backing matching parent frame (never pitch-black on light frames!)
+    ctx.save();
+    ctx.filter = 'none';
+    ctx.fillStyle = paperBgColor;
+    ctx.fillRect(x, y, w, h);
+    ctx.restore();
     const scaleContain = Math.min(w / iw, h / ih);
     const drawW = iw * scaleContain;
     const drawH = ih * scaleContain;
@@ -257,12 +324,23 @@ function drawBackgroundContentRaw(
   imgCache: Map<string, HTMLImageElement>,
   globalFilter: FilmFilter
 ) {
-  const { width: w, height: h, fillType, color, paperTexture, slot } = el;
+  const { width: w, height: h, fillType, color, colorEnd, gradientAngle = 135, paperTexture, slot } = el;
   if (fillType === 'photo' && slot) {
     drawSlotCover(ctx, slot, imgCache, 0, 0, w, h, globalFilter);
   } else {
-    ctx.fillStyle = color;
-    ctx.fillRect(0, 0, w, h);
+    if (fillType === 'gradient' && colorEnd) {
+      const rad = ((gradientAngle - 90) * Math.PI) / 180;
+      const dx = Math.cos(rad) * w * 0.5;
+      const dy = Math.sin(rad) * h * 0.5;
+      const g = ctx.createLinearGradient(w / 2 - dx, h / 2 - dy, w / 2 + dx, h / 2 + dy);
+      g.addColorStop(0, color);
+      g.addColorStop(1, colorEnd);
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, w, h);
+    } else {
+      ctx.fillStyle = color;
+      ctx.fillRect(0, 0, w, h);
+    }
 
     if (paperTexture === 'grid') {
       ctx.strokeStyle = 'rgba(60, 55, 48, 0.08)';
@@ -390,7 +468,8 @@ function drawPhotoFrameElement(
   ctx: CanvasRenderingContext2D,
   el: PhotoFrameElement,
   imgCache: Map<string, HTMLImageElement>,
-  globalFilter: FilmFilter
+  globalFilter: FilmFilter,
+  mediaMap: Record<string, MediaAsset>
 ) {
   const {
     variant,
@@ -402,12 +481,29 @@ function drawPhotoFrameElement(
     caption,
     subCaption,
     captionFont = '"Caveat", cursive',
-    gridLayout,
     tapeStyle = 'none',
     tapeColor,
     tornSeed = 777,
     showShadow = true,
   } = el;
+
+  const paperBg = resolveFramePaperBg(el);
+  const bentoCells = resolveAdaptiveBentoLayout(el, mediaMap);
+
+  const drawAdaptiveGrid = (gx: number, gy: number, gw: number, gh: number, gap = 10, radius = 0) => {
+    const half = gap / 2;
+    for (const cell of bentoCells) {
+      const padL = cell.x > 0.001 ? half : 0;
+      const padR = cell.x + cell.w < 0.999 ? half : 0;
+      const padT = cell.y > 0.001 ? half : 0;
+      const padB = cell.y + cell.h < 0.999 ? half : 0;
+      const cx = gx + cell.x * gw + padL;
+      const cy = gy + cell.y * gh + padT;
+      const cw = Math.max(8, cell.w * gw - padL - padR);
+      const ch = Math.max(8, cell.h * gh - padT - padB);
+      drawSlotCover(ctx, slots[cell.slotIndex], imgCache, cx, cy, cw, ch, globalFilter, radius, paperBg);
+    }
+  };
 
   const applyShadow = () => {
     if (!showShadow) return;
@@ -468,9 +564,453 @@ function drawPhotoFrameElement(
     ctx.save();
     tracePolygon(ctx, innerPts);
     ctx.clip();
-    drawSlotCover(ctx, slots[0], imgCache, 0, 0, w, h, globalFilter);
+    if (slots.length <= 1) {
+      drawSlotCover(ctx, slots[0], imgCache, 0, 0, w, h, globalFilter, 0, paperBg);
+    } else {
+      ctx.fillStyle = paperBg;
+      ctx.fillRect(0, 0, w, h);
+      drawAdaptiveGrid(14, 14, w - 28, h - 28, 8, 2);
+    }
     ctx.restore();
     drawTapeOverlay();
+    return;
+  }
+
+  // ==================== V7 HIGHCRAFT SOVEREIGN FRAMES ====================
+
+  if (variant === 'museum-mat') {
+    const isDark = isDarkHex(frameColor || '#f5f1e8');
+    const padX = Math.max(24, Math.round(w * 0.085));
+    const padTop = Math.max(24, Math.round(h * 0.08));
+    const padBottom = Math.max(46, Math.round(h * 0.135));
+    ctx.save();
+    applyShadow();
+    ctx.fillStyle = frameColor || '#f5f1e8';
+    ctx.fillRect(0, 0, w, h);
+    ctx.restore();
+
+    // Fine outer gallery frame rule & recessed bevel
+    ctx.save();
+    ctx.strokeStyle = isDark ? 'rgba(204, 169, 103, 0.38)' : 'rgba(138, 124, 102, 0.36)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(1, 1, w - 2, h - 2);
+    ctx.strokeStyle = isDark ? 'rgba(204, 169, 103, 0.48)' : 'rgba(181, 152, 92, 0.55)';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(padX - 6, padTop - 6, w - (padX - 6) * 2, h - padTop - padBottom + 12);
+    ctx.restore();
+
+    drawAdaptiveGrid(padX, padTop, w - padX * 2, h - padTop - padBottom, 14, 0);
+
+    ctx.save();
+    ctx.fillStyle = isDark ? '#f0e7d6' : '#2c2925';
+    ctx.font = `italic 500 ${Math.max(18, Math.round(w * 0.052))}px "Cormorant Garamond", Georgia, serif`;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(caption || 'Plate I — Quiet Light', padX, h - padBottom * 0.52, w * 0.65);
+    ctx.fillStyle = accentColor || (isDark ? '#cca967' : '#9a7d48');
+    ctx.font = '600 13px "IBM Plex Mono", monospace';
+    ctx.textAlign = 'right';
+    ctx.fillText((subCaption || 'ARCH. ED').toUpperCase(), w - padX, h - padBottom * 0.52);
+    ctx.restore();
+    return;
+  }
+
+  if (variant === 'arch-niche') {
+    const isDark = isDarkHex(frameColor || '#ece5d8');
+    const archR = w / 2;
+    ctx.save();
+    applyShadow();
+    ctx.beginPath();
+    ctx.arc(archR, archR, archR, Math.PI, 0, false);
+    ctx.lineTo(w, h);
+    ctx.lineTo(0, h);
+    ctx.closePath();
+    ctx.fillStyle = frameColor || '#ece5d8';
+    ctx.fill();
+    ctx.strokeStyle = accentColor || (isDark ? '#cca967' : '#a78b53');
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.restore();
+
+    const inset = Math.round(w * 0.075);
+    const botH = Math.round(h * 0.13);
+    const innerR = (w - inset * 2) / 2;
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(w / 2, inset + innerR, innerR, Math.PI, 0, false);
+    ctx.lineTo(w - inset, h - botH);
+    ctx.lineTo(inset, h - botH);
+    ctx.closePath();
+    ctx.clip();
+    drawSlotCover(ctx, slots[0], imgCache, inset, inset, w - inset * 2, h - inset - botH, globalFilter, 0, paperBg);
+    ctx.restore();
+
+    if (caption) {
+      ctx.save();
+      ctx.fillStyle = isDark ? '#f0e7d6' : '#2f2b27';
+      ctx.font = `500 ${Math.max(17, Math.round(w * 0.052))}px "Cormorant Garamond", Georgia, serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(caption, w / 2, h - botH / 2, w - 32);
+      ctx.restore();
+    }
+    return;
+  }
+
+  if (variant === 'folio-plate') {
+    const isDark = isDarkHex(frameColor || '#f7f3eb');
+    const pad = 24;
+    const headerH = 44;
+    ctx.save();
+    applyShadow();
+    ctx.fillStyle = frameColor || '#f7f3eb';
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = isDark ? 'rgba(204, 169, 103, 0.36)' : 'rgba(138, 124, 102, 0.35)';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(1, 1, w - 2, h - 2);
+    ctx.restore();
+
+    ctx.save();
+    ctx.fillStyle = isDark ? '#f0e7d6' : '#2c2924';
+    ctx.font = '600 13px "IBM Plex Mono", monospace';
+    ctx.textBaseline = 'middle';
+    ctx.fillText((caption || 'EXHIBITION FOLIO').toUpperCase(), pad, pad + 10, w * 0.62);
+    ctx.fillStyle = accentColor || (isDark ? '#cca967' : '#8c6f3e');
+    ctx.textAlign = 'right';
+    ctx.fillText((subCaption || `PLATES 01–0${slots.length}`).toUpperCase(), w - pad, pad + 10);
+    ctx.strokeStyle = accentColor || (isDark ? 'rgba(204, 169, 103, 0.50)' : 'rgba(167, 139, 83, 0.52)');
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(pad, pad + 28);
+    ctx.lineTo(w - pad, pad + 28);
+    ctx.stroke();
+    ctx.restore();
+
+    drawAdaptiveGrid(pad, pad + headerH, w - pad * 2, h - pad * 2 - headerH, 16, 0);
+    return;
+  }
+
+  if (variant === 'specimen-mount') {
+    const isDark = isDarkHex(frameColor || '#f5f0e3');
+    const pad = 20;
+    const botH = 38;
+    ctx.save();
+    applyShadow();
+    ctx.fillStyle = frameColor || '#f5f0e3';
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = isDark ? 'rgba(212, 222, 199, 0.34)' : 'rgba(72, 92, 74, 0.4)';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(1, 1, w - 2, h - 2);
+    ctx.strokeRect(pad - 4, pad - 4, w - (pad - 4) * 2, h - pad - botH + 8);
+    ctx.restore();
+
+    drawAdaptiveGrid(pad + 2, pad + 2, w - (pad + 2) * 2, h - pad - botH - 4, 14, 0);
+
+    const linenTape = tapeColor || (isDark ? 'rgba(212, 222, 199, 0.52)' : 'rgba(222, 211, 190, 0.78)');
+    drawMiniTape(ctx, 74, 0, 84, 22, -14, linenTape);
+    drawMiniTape(ctx, w - 74, h, 84, 22, -12, linenTape);
+
+    ctx.save();
+    ctx.fillStyle = accentColor || (isDark ? '#d4dec7' : '#2f4538');
+    ctx.font = '700 12px "Courier Prime", monospace';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText((caption || 'SPECIMEN NO. 01').toUpperCase(), pad, h - botH * 0.45, w * 0.6);
+    ctx.textAlign = 'right';
+    ctx.globalAlpha = 0.82;
+    ctx.fillText((subCaption || 'FIELD ARCHIVE').toUpperCase(), w - pad, h - botH * 0.45);
+    ctx.restore();
+    return;
+  }
+
+  if (variant === 'pressed-frame') {
+    const isDark = isDarkHex(frameColor || '#f7f2e7');
+    const pad = 24;
+    const topH = 30;
+    ctx.save();
+    applyShadow();
+    ctx.fillStyle = frameColor || '#f7f2e7';
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = isDark ? 'rgba(212, 222, 199, 0.34)' : 'rgba(79, 98, 78, 0.4)';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(1, 1, w - 2, h - 2);
+    ctx.restore();
+
+    ctx.save();
+    ctx.fillStyle = accentColor || (isDark ? '#d4dec7' : '#2f4538');
+    ctx.font = '600 11px "Courier Prime", monospace';
+    ctx.textBaseline = 'middle';
+    ctx.fillText((caption || 'PRESSED FOLIO').toUpperCase(), pad, pad + 8, w * 0.58);
+    ctx.textAlign = 'right';
+    ctx.fillText((subCaption || 'N 07° · E 112°').toUpperCase(), w - pad, pad + 8);
+    ctx.strokeStyle = isDark ? 'rgba(212, 222, 199, 0.28)' : 'rgba(79, 98, 78, 0.35)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(pad, pad + topH, w - pad * 2, h - pad * 2 - topH);
+    ctx.restore();
+
+    drawAdaptiveGrid(pad + 8, pad + topH + 8, w - (pad + 8) * 2, h - (pad + 8) * 2 - topH, 10, 0);
+    return;
+  }
+
+  if (variant === 'wax-seal-card') {
+    const pad = 20;
+    const isVerticalBookplate = w < h * 1.05;
+    ctx.save();
+    applyShadow();
+    ctx.fillStyle = frameColor || '#f4eee0';
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = 'rgba(100, 92, 80, 0.38)';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(1, 1, w - 2, h - 2);
+    ctx.restore();
+
+    if (isVerticalBookplate) {
+      const photoH = Math.round((h - pad * 2 - 14) * 0.63);
+      drawSlotCover(ctx, slots[0], imgCache, pad, pad, w - pad * 2, photoH, globalFilter, 0, paperBg);
+
+      const divY = pad + photoH + 14;
+      ctx.save();
+      ctx.strokeStyle = 'rgba(120, 113, 108, 0.35)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(pad, divY);
+      ctx.lineTo(w - pad, divY);
+      ctx.stroke();
+
+      ctx.fillStyle = accentColor || '#2f4538';
+      ctx.font = '700 12px "Courier Prime", monospace';
+      ctx.fillText((caption || 'FIELD NOTE').toUpperCase(), pad, divY + 20, w - pad * 2 - 64);
+      ctx.fillStyle = '#292524';
+      ctx.font = 'italic 500 18px "Fraunces", Georgia, serif';
+      wrapText(ctx, subCaption || 'Collected in quiet afternoon light.', pad, divY + 48, w - pad * 2 - 70, 25);
+
+      const sx = w - pad - 26;
+      const sy = h - pad - 26;
+      ctx.shadowColor = 'rgba(0,0,0,0.28)';
+      ctx.shadowBlur = 8;
+      ctx.shadowOffsetY = 3;
+      ctx.fillStyle = accentColor || '#8b5e3c';
+      ctx.beginPath();
+      ctx.arc(sx, sy, 24, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.shadowColor = 'transparent';
+      ctx.fillStyle = '#f5f0e3';
+      ctx.font = '700 10px "Courier Prime", monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('2026', sx, sy);
+      ctx.restore();
+      return;
+    }
+
+    const photoW = Math.round((w - pad * 2 - 16) * 0.58);
+    drawSlotCover(ctx, slots[0], imgCache, pad, pad, photoW, h - pad * 2, globalFilter, 0, paperBg);
+
+    const divX = pad + photoW + 16;
+    ctx.save();
+    ctx.strokeStyle = 'rgba(120, 113, 108, 0.35)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(divX, pad);
+    ctx.lineTo(divX, h - pad);
+    ctx.stroke();
+
+    ctx.fillStyle = accentColor || '#2f4538';
+    ctx.font = '700 13px "Courier Prime", monospace';
+    ctx.fillText((caption || 'FIELD NOTE').toUpperCase(), divX + 12, pad + 18, w - divX - pad - 14);
+    ctx.fillStyle = '#292524';
+    ctx.font = 'italic 500 20px "Fraunces", Georgia, serif';
+    wrapText(ctx, subCaption || 'Collected in quiet afternoon light.', divX + 12, h * 0.38, w - divX - pad - 14, 28);
+
+    const sx = w - pad - 28;
+    const sy = h - pad - 28;
+    ctx.shadowColor = 'rgba(0,0,0,0.28)';
+    ctx.shadowBlur = 8;
+    ctx.shadowOffsetY = 3;
+    ctx.fillStyle = accentColor || '#8b5e3c';
+    ctx.beginPath();
+    ctx.arc(sx, sy, 26, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.shadowColor = 'transparent';
+    ctx.fillStyle = '#f5f0e3';
+    ctx.font = '700 10px "Courier Prime", monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('2026', sx, sy);
+    ctx.restore();
+    return;
+  }
+
+  if (variant === 'riso-duotone-frame') {
+    const off = 10;
+    const pad = 16;
+    const botH = 38;
+    ctx.save();
+    ctx.fillStyle = accentColor || '#1e3a6d';
+    ctx.globalAlpha = 0.78;
+    ctx.fillRect(off, off, w - off, h - off);
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = frameColor || '#f6f0e4';
+    ctx.fillRect(0, 0, w - off, h - off);
+    ctx.strokeStyle = '#1e3a6d';
+    ctx.lineWidth = 2.5;
+    ctx.strokeRect(1.5, 1.5, w - off - 3, h - off - 3);
+    ctx.restore();
+
+    drawAdaptiveGrid(pad, pad, w - off - pad * 2, h - off - pad - botH, 10, 0);
+
+    ctx.save();
+    ctx.fillStyle = '#1e3a6d';
+    ctx.font = '700 12px "JetBrains Mono", monospace';
+    ctx.textBaseline = 'middle';
+    ctx.fillText((caption || 'RISO PRESS').toUpperCase(), pad, h - off - botH * 0.45, w - off - pad * 2 - 70);
+    ctx.fillStyle = accentColor || '#d94832';
+    ctx.textAlign = 'right';
+    ctx.fillText((subCaption || 'INK 01/02').toUpperCase(), w - off - pad, h - off - botH * 0.45);
+    ctx.restore();
+    return;
+  }
+
+  if (variant === 'obi-strip-card') {
+    const obiW = 62;
+    const pad = 12;
+    ctx.save();
+    applyShadow();
+    ctx.fillStyle = frameColor || '#f6f0e4';
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = '#1e3a6d';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(1, 1, w - 2, h - 2);
+    ctx.restore();
+
+    ctx.save();
+    ctx.fillStyle = accentColor || '#d94832';
+    ctx.fillRect(0, 0, obiW, h);
+    ctx.fillStyle = '#f6f0e4';
+    ctx.translate(obiW / 2, h / 2);
+    ctx.rotate(-Math.PI / 2);
+    ctx.font = '800 16px "Bricolage Grotesque", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText((caption || 'TOKYO PRESS').toUpperCase(), 0, 0, h - 42);
+    ctx.restore();
+
+    drawAdaptiveGrid(obiW + pad, pad, w - obiW - pad * 2, h - pad * 2, 10, 0);
+    return;
+  }
+
+  if (variant === 'contact-loupe') {
+    const pad = 16;
+    const headerH = 34;
+    ctx.save();
+    applyShadow();
+    ctx.fillStyle = frameColor || '#1d355e';
+    ctx.fillRect(0, 0, w, h);
+    ctx.restore();
+
+    ctx.save();
+    ctx.fillStyle = '#f6f0e4';
+    ctx.font = '700 12px "JetBrains Mono", monospace';
+    ctx.textBaseline = 'middle';
+    ctx.fillText((caption || 'CONTACT SHEET · PRESS').toUpperCase(), pad, pad + 8);
+    ctx.fillStyle = accentColor || '#e8a838';
+    ctx.textAlign = 'right';
+    ctx.fillText((subCaption || `01—0${slots.length}`).toUpperCase(), w - pad, pad + 8);
+    ctx.restore();
+
+    drawAdaptiveGrid(pad, pad + headerH, w - pad * 2, h - pad * 2 - headerH, 10, 0);
+    return;
+  }
+
+  if (variant === 'blueprint-frame') {
+    const isDark = isDarkHex(frameColor || '#f0eee8');
+    const pad = 16;
+    const topH = 32;
+    ctx.save();
+    applyShadow();
+    ctx.fillStyle = frameColor || '#f0eee8';
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = isDark ? 'rgba(240,238,232,0.35)' : 'rgba(24,25,28,0.45)';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(1, 1, w - 2, h - 2);
+    ctx.restore();
+
+    ctx.save();
+    ctx.fillStyle = accentColor || (isDark ? '#ff5b4d' : '#d12c20');
+    ctx.font = '700 11px "IBM Plex Mono", monospace';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(`+ ${(caption || 'FIG. 01').toUpperCase()}`, pad, pad + 8);
+    ctx.fillStyle = isDark ? '#efede7' : '#18191c';
+    ctx.textAlign = 'right';
+    ctx.globalAlpha = 0.8;
+    ctx.fillText((subCaption || `${Math.round(w)}×${Math.round(h)}MM`).toUpperCase(), w - pad, pad + 8);
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = isDark ? 'rgba(240,238,232,0.25)' : 'rgba(24,25,28,0.28)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(pad, pad + topH - 6);
+    ctx.lineTo(w - pad, pad + topH - 6);
+    ctx.stroke();
+    ctx.restore();
+
+    drawAdaptiveGrid(pad, pad + topH, w - pad * 2, h - pad * 2 - topH, 10, 0);
+    return;
+  }
+
+  if (variant === 'swiss-module') {
+    const isDark = isDarkHex(frameColor || '#f0eee8');
+    const pad = 14;
+    const headerH = 36;
+    ctx.save();
+    applyShadow();
+    ctx.fillStyle = frameColor || '#f0eee8';
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = accentColor || (isDark ? '#ff5b4d' : '#d12c20');
+    ctx.fillRect(0, 0, w, 6);
+    ctx.strokeStyle = isDark ? 'rgba(240,238,232,0.28)' : 'rgba(24,25,28,0.25)';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(1, 1, w - 2, h - 2);
+    ctx.restore();
+
+    ctx.save();
+    ctx.fillStyle = isDark ? '#efede7' : '#18191c';
+    ctx.font = '800 18px "Big Shoulders Display", sans-serif';
+    ctx.textBaseline = 'middle';
+    ctx.fillText((caption || 'MODULAR PLATE').toUpperCase(), pad, 6 + headerH / 2, w - 110);
+    ctx.fillStyle = accentColor || (isDark ? '#ff5b4d' : '#d12c20');
+    ctx.font = '700 11px "IBM Plex Mono", monospace';
+    ctx.textAlign = 'right';
+    ctx.fillText((subCaption || 'GRID 5:7').toUpperCase(), w - pad, 6 + headerH / 2);
+    ctx.restore();
+
+    drawAdaptiveGrid(pad, 6 + headerH, w - pad * 2, h - 6 - headerH - pad, 8, 0);
+    return;
+  }
+
+  if (variant === 'index-folio') {
+    const isDark = isDarkHex(frameColor || '#f2f0ea');
+    const pad = 12;
+    ctx.save();
+    applyShadow();
+    ctx.fillStyle = frameColor || '#f2f0ea';
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = isDark ? 'rgba(240,238,232,0.34)' : 'rgba(24,25,28,0.32)';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(1, 1, w - 2, h - 2);
+    ctx.restore();
+
+    drawAdaptiveGrid(pad, pad, w - pad * 2, h - pad * 2, 8, 0);
+
+    // Oversized Swiss tabular numeral crossing top-left corner
+    ctx.save();
+    ctx.fillStyle = accentColor || '#d12c20';
+    ctx.fillRect(-16, -34, 72, 58);
+    ctx.fillStyle = '#f5f3ee';
+    ctx.font = '900 48px "Big Shoulders Display", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(caption || '01', 20, -4);
+    ctx.restore();
     return;
   }
 
@@ -594,9 +1134,6 @@ function drawPhotoFrameElement(
   }
 
   if (variant === 'mini-grid') {
-    const isVert = gridLayout === '1x4' || gridLayout === '1x3';
-    const cols = isVert ? 1 : 2;
-    const rows = gridLayout === '1x4' ? 4 : gridLayout === '1x3' ? 3 : gridLayout === '2x3' ? 3 : 2;
     const pad = 16;
     const headerH = caption ? 42 : 0;
     const gap = 12;
@@ -621,18 +1158,7 @@ function drawPhotoFrameElement(
       ctx.restore();
     }
 
-    const gx0 = pad;
-    const gy0 = pad + headerH;
-    const availW = w - pad * 2 - gap * (cols - 1);
-    const availH = h - pad * 2 - headerH - gap * (rows - 1);
-    const cw = availW / cols;
-    const ch = availH / rows;
-    slots.forEach((slot, idx) => {
-      const col = idx % cols;
-      const row = Math.floor(idx / cols);
-      if (row >= rows) return;
-      drawSlotCover(ctx, slot, imgCache, gx0 + col * (cw + gap), gy0 + row * (ch + gap), cw, ch, globalFilter, 3);
-    });
+    drawAdaptiveGrid(pad, pad + headerH, w - pad * 2, h - pad * 2 - headerH, gap, 3);
     drawTapeOverlay();
     return;
   }
@@ -950,6 +1476,7 @@ function drawPhotoFrameElement(
   }
 
   if (variant === 'postcard') {
+    const isVerticalBookplate = w < h * 1.05;
     ctx.save();
     applyShadow();
     ctx.fillStyle = frameColor;
@@ -957,8 +1484,34 @@ function drawPhotoFrameElement(
     ctx.fill();
     ctx.restore();
 
+    if (isVerticalBookplate) {
+      const photoH = Math.round((h - 54) * 0.64);
+      drawSlotCover(ctx, slots[0], imgCache, 20, 20, w - 40, photoH, globalFilter, 3, paperBg);
+      const divY = 20 + photoH + 14;
+      ctx.save();
+      ctx.strokeStyle = '#d6d3d1';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([7, 5]);
+      ctx.beginPath();
+      ctx.moveTo(20, divY);
+      ctx.lineTo(w - 20, divY);
+      ctx.stroke();
+
+      ctx.fillStyle = accentColor;
+      ctx.font = '700 16px "Space Mono", monospace';
+      ctx.fillText((caption || 'POSTCARD').toUpperCase(), 20, divY + 24, w - 108);
+      ctx.strokeStyle = 'rgba(168, 162, 158, 0.8)';
+      ctx.strokeRect(w - 76, divY + 12, 54, 62);
+      ctx.setLineDash([]);
+      ctx.fillStyle = '#44403c';
+      ctx.font = `600 20px ${captionFont}`;
+      wrapText(ctx, subCaption || 'recap singkat dari perjalanan minggu ini.', 20, divY + 56, w - 112, 26);
+      ctx.restore();
+      return;
+    }
+
     const photoW = w * 0.56;
-    drawSlotCover(ctx, slots[0], imgCache, 20, 20, photoW, h - 40, globalFilter, 3);
+    drawSlotCover(ctx, slots[0], imgCache, 20, 20, photoW, h - 40, globalFilter, 3, paperBg);
 
     const divX = photoW + 38;
     ctx.save();
@@ -1639,6 +2192,263 @@ function drawWidgetElement(ctx: CanvasRenderingContext2D, el: WidgetElement) {
     return;
   }
 
+  // ==================== V7 HIGHCRAFT SOVEREIGN WIDGETS ====================
+
+  if (variant === 'gallery-placard') {
+    ctx.save();
+    ctx.shadowColor = 'rgba(0,0,0,0.18)';
+    ctx.shadowBlur = 20;
+    ctx.shadowOffsetY = 8;
+    ctx.fillStyle = bgColor || '#f7f3eb';
+    ctx.fillRect(0, 0, w, h);
+    ctx.restore();
+
+    ctx.save();
+    ctx.strokeStyle = accentColor || '#9a7d48';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(8, 8, w - 16, h - 16);
+    ctx.fillStyle = accentColor || '#9a7d48';
+    ctx.font = '600 11px "IBM Plex Mono", monospace';
+    ctx.fillText((dateText || 'EXHIBITION NOTE').toUpperCase(), 24, 34);
+    ctx.fillStyle = textColor || '#1e1c1a';
+    ctx.font = '600 26px "Cormorant Garamond", Georgia, serif';
+    ctx.fillText(title || 'Atelier Monolith', 24, 68, w - 48);
+    ctx.font = 'italic 400 18px "Cormorant Garamond", Georgia, serif';
+    wrapText(ctx, subtitle || 'Curated archive study.', 24, 102, w - 48, 24);
+    ctx.restore();
+    return;
+  }
+
+  if (variant === 'specimen-label') {
+    ctx.save();
+    ctx.shadowColor = 'rgba(0,0,0,0.18)';
+    ctx.shadowBlur = 18;
+    ctx.shadowOffsetY = 8;
+    ctx.fillStyle = bgColor || '#f2ebdc';
+    ctx.fillRect(0, 0, w, h);
+    ctx.restore();
+
+    ctx.save();
+    ctx.strokeStyle = accentColor || '#3f5a44';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(6, 6, w - 12, h - 12);
+    ctx.fillStyle = accentColor || '#3f5a44';
+    ctx.font = '700 11px "IBM Plex Mono", monospace';
+    ctx.fillText(`HERBARIUM · ${(dateText || '2026').toUpperCase()}`, 20, 30);
+    ctx.strokeStyle = 'rgba(63, 90, 68, 0.35)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(20, 42);
+    ctx.lineTo(w - 20, 42);
+    ctx.stroke();
+    ctx.fillStyle = textColor || '#263328';
+    ctx.font = 'italic 600 22px "Newsreader", Georgia, serif';
+    ctx.fillText(title || 'Botanical Note', 20, 72, w - 40);
+    ctx.font = '400 15px "IBM Plex Mono", monospace';
+    wrapText(ctx, subtitle || 'Collected outdoors.', 20, 102, w - 40, 22);
+    ctx.restore();
+    return;
+  }
+
+  if (variant === 'field-compass') {
+    ctx.save();
+    ctx.shadowColor = 'rgba(0,0,0,0.22)';
+    ctx.shadowBlur = 20;
+    ctx.shadowOffsetY = 8;
+    ctx.fillStyle = bgColor || '#efe7d6';
+    drawRoundedRect(ctx, 0, 0, w, h, 14);
+    ctx.fill();
+    ctx.strokeStyle = accentColor || '#3f5a44';
+    ctx.lineWidth = 1.8;
+    ctx.stroke();
+    ctx.restore();
+
+    const r = Math.min(34, h * 0.34);
+    const cx = 24 + r;
+    const cy = h / 2;
+    ctx.save();
+    ctx.strokeStyle = accentColor || '#3f5a44';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = '#9e3b2e';
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - r + 6);
+    ctx.lineTo(cx + 6, cy);
+    ctx.lineTo(cx - 6, cy);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = accentColor || '#3f5a44';
+    ctx.beginPath();
+    ctx.moveTo(cx, cy + r - 6);
+    ctx.lineTo(cx + 6, cy);
+    ctx.lineTo(cx - 6, cy);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = textColor || '#243025';
+    ctx.font = '700 16px "IBM Plex Mono", monospace';
+    ctx.fillText((title || 'N 07°14′ E').toUpperCase(), cx + r + 18, h * 0.4, w - cx - r - 30);
+    ctx.font = '500 13px "IBM Plex Mono", monospace';
+    ctx.globalAlpha = 0.78;
+    ctx.fillText(subtitle || dateText || 'FIELD SURVEY', cx + r + 18, h * 0.68, w - cx - r - 30);
+    ctx.restore();
+    return;
+  }
+
+  if (variant === 'riso-stamp') {
+    ctx.save();
+    // Misregistered ghost ink plate matching DOM WidgetView
+    ctx.fillStyle = accentColor || '#1e3a6d';
+    ctx.globalAlpha = 0.28;
+    ctx.fillRect(6, 6, w - 6, h - 6);
+    ctx.globalAlpha = 1;
+    // Solid archival riso paper stock so stamp pops cleanly on dark Prussian Indigo slides
+    ctx.fillStyle = bgColor || '#f6f0e4';
+    ctx.fillRect(0, 0, w - 6, h - 6);
+    ctx.strokeStyle = textColor || '#d94832';
+    ctx.lineWidth = 2.5;
+    ctx.strokeRect(1.5, 1.5, w - 9, h - 9);
+    ctx.fillStyle = textColor || '#d94832';
+    ctx.font = '700 12px "JetBrains Mono", monospace';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.fillText('RISO · PRESS', 16, 16);
+    ctx.textAlign = 'right';
+    ctx.fillText((dateText || 'NO. 20').toUpperCase(), w - 22, 16);
+    ctx.textAlign = 'left';
+    ctx.font = '800 26px "Bricolage Grotesque", sans-serif';
+    ctx.fillText((title || 'LIMITED PRINT').toUpperCase(), 16, h * 0.36, w - 40);
+    if (subtitle) {
+      ctx.fillStyle = accentColor || '#1e3a6d';
+      ctx.font = '600 14px "Bricolage Grotesque", sans-serif';
+      wrapText(ctx, subtitle, 16, h * 0.62, w - 40, 20);
+    }
+    ctx.restore();
+    return;
+  }
+
+  if (variant === 'vertical-obi') {
+    ctx.save();
+    ctx.shadowColor = 'rgba(0,0,0,0.24)';
+    ctx.shadowBlur = 18;
+    ctx.shadowOffsetY = 8;
+    ctx.fillStyle = bgColor || '#1e356d';
+    ctx.fillRect(0, 0, w, h);
+    ctx.restore();
+
+    ctx.save();
+    ctx.strokeStyle = accentColor || '#e04832';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(8, 12);
+    ctx.lineTo(w - 8, 12);
+    ctx.moveTo(8, h - 12);
+    ctx.lineTo(w - 8, h - 12);
+    ctx.stroke();
+
+    ctx.translate(w / 2, h / 2);
+    ctx.rotate(-Math.PI / 2);
+    ctx.fillStyle = textColor || '#f7f1e3';
+    ctx.font = '800 18px "Syne", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText((title || 'TOKYO EDITION').toUpperCase(), 0, -9, h - 42);
+    ctx.fillStyle = accentColor || '#f59e0b';
+    ctx.font = '700 12px "Space Mono", monospace';
+    ctx.fillText((subtitle || dateText || 'ISSUE 20').toUpperCase(), 0, 12, h - 42);
+    ctx.restore();
+    return;
+  }
+
+  if (variant === 'drafting-scale') {
+    const isDark = isDarkHex(bgColor || '#f4f4f2');
+    const ink = textColor || (isDark ? '#efede7' : '#141518');
+    ctx.save();
+    ctx.shadowColor = 'rgba(0,0,0,0.22)';
+    ctx.shadowBlur = 16;
+    ctx.shadowOffsetY = 6;
+    ctx.fillStyle = bgColor || '#f4f4f2';
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(1, 1, w - 2, h - 2);
+    ctx.restore();
+
+    ctx.save();
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = 1.5;
+    for (let x = 14; x < w - 14; x += 12) {
+      const tall = (x - 14) % 48 === 0;
+      ctx.beginPath();
+      ctx.moveTo(x, 2);
+      ctx.lineTo(x, tall ? 18 : 10);
+      ctx.stroke();
+    }
+    ctx.fillStyle = ink;
+    ctx.font = '700 13px "JetBrains Mono", monospace';
+    ctx.textBaseline = 'bottom';
+    ctx.fillText((title || 'SCALE 1:20').toUpperCase(), 14, h - 10, w * 0.55);
+    ctx.fillStyle = accentColor || (isDark ? '#ff5b4d' : '#e03121');
+    ctx.textAlign = 'right';
+    ctx.fillText((dateText || 'MM / ISO').toUpperCase(), w - 14, h - 10);
+    ctx.restore();
+    return;
+  }
+
+  if (variant === 'spec-table') {
+    const isDark = isDarkHex(bgColor || '#faf9f5');
+    const ink = textColor || (isDark ? '#efede7' : '#141518');
+    const rule = isDark ? 'rgba(240, 238, 232, 0.22)' : 'rgba(20, 21, 24, 0.16)';
+    ctx.save();
+    ctx.shadowColor = 'rgba(0,0,0,0.2)';
+    ctx.shadowBlur = 18;
+    ctx.shadowOffsetY = 8;
+    ctx.fillStyle = bgColor || '#faf9f5';
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = isDark ? 'rgba(240, 238, 232, 0.34)' : '#141518';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(1, 1, w - 2, h - 2);
+    ctx.restore();
+
+    ctx.save();
+    ctx.fillStyle = isDark ? '#161a21' : '#141518';
+    ctx.fillRect(0, 0, w, 34);
+    ctx.fillStyle = '#faf9f5';
+    ctx.font = '700 13px "JetBrains Mono", monospace';
+    ctx.textBaseline = 'middle';
+    ctx.fillText((title || 'SPECIFICATION').toUpperCase(), 14, 17, w - 50);
+    ctx.fillStyle = accentColor || (isDark ? '#ff5b4d' : '#e03121');
+    ctx.fillRect(w - 34, 0, 34, 34);
+
+    const rows = items.length > 0 ? items : [
+      { label: 'SERIES', value: subtitle || 'SWISS' },
+      { label: 'DATE', value: dateText || '2026' },
+    ];
+    let ry = 56;
+    rows.slice(0, 5).forEach((row) => {
+      if (ry > h - 12) return;
+      ctx.fillStyle = isDark ? 'rgba(240, 238, 232, 0.72)' : '#52525b';
+      ctx.font = '600 12px "JetBrains Mono", monospace';
+      ctx.textAlign = 'left';
+      ctx.fillText(row.label.toUpperCase(), 14, ry, w * 0.45);
+      ctx.fillStyle = ink;
+      ctx.font = '700 13px "DM Sans", sans-serif';
+      ctx.textAlign = 'right';
+      ctx.fillText(row.value, w - 14, ry, w * 0.5);
+      ctx.strokeStyle = rule;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(14, ry + 14);
+      ctx.lineTo(w - 14, ry + 14);
+      ctx.stroke();
+      ry += 30;
+    });
+    ctx.restore();
+    return;
+  }
+
   // ticket-stub (fixed clean 3-row spacing)
   ctx.save();
   ctx.shadowColor = 'rgba(0,0,0,0.28)';
@@ -1831,6 +2641,53 @@ function drawTextElement(ctx: CanvasRenderingContext2D, el: TextElement) {
     ctx.shadowBlur = 10;
     ctx.shadowOffsetY = 3;
     ctx.strokeText(content.toUpperCase(), anchorX, h / 2, w - 16);
+    ctx.restore();
+    return;
+  }
+
+  if (variant === 'vertical-margin') {
+    ctx.save();
+    ctx.translate(w / 2, h / 2);
+    ctx.rotate(-Math.PI / 2);
+    ctx.font = `${fontWeight} ${fontSize}px ${fontFamily}`;
+    ctx.fillStyle = color;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(content.toUpperCase(), 0, 0, h - 16);
+    ctx.restore();
+    ctx.restore();
+    return;
+  }
+
+  if (variant === 'editorial-numeral') {
+    ctx.save();
+    ctx.font = `${fontWeight} ${fontSize}px ${fontFamily}`;
+    ctx.fillStyle = color;
+    ctx.textAlign = align;
+    ctx.textBaseline = 'middle';
+    ctx.fillText(content, anchorX, h * 0.48, w - 12);
+    ctx.strokeStyle = color;
+    ctx.globalAlpha = 0.35;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(8, h - 8);
+    ctx.lineTo(w - 8, h - 8);
+    ctx.stroke();
+    ctx.restore();
+    ctx.restore();
+    return;
+  }
+
+  if (variant === 'editorial-pullquote') {
+    ctx.save();
+    ctx.fillStyle = strokeColor || '#a78b53';
+    ctx.fillRect(6, 12, 4, h - 24);
+    ctx.font = `italic ${fontWeight} ${fontSize}px ${fontFamily}`;
+    ctx.fillStyle = color;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    wrapText(ctx, `“${content}”`, 24, 16, w - 34, fontSize * (lineHeight || 1.25));
+    ctx.restore();
     ctx.restore();
     return;
   }
@@ -2030,6 +2887,103 @@ function buildStickerSvgString(el: StickerElement): string {
         '0 0 160 160'
       );
     }
+    case 'brass-rule':
+      return wrap(
+        `<g stroke="${color || '#a78b53'}" fill="${color || '#a78b53'}"><line x1="8" y1="20" x2="272" y2="20" stroke-width="2"/><polygon points="140,11 149,20 140,29 131,20"/><circle cx="14" cy="20" r="3"/><circle cx="266" cy="20" r="3"/></g>`,
+        '0 0 280 40'
+      );
+    case 'museum-seal':
+      return wrap(
+        `<g fill="none" stroke="${color || '#8c6f3e'}"><circle cx="70" cy="70" r="58" stroke-width="2.5"/><circle cx="70" cy="70" r="46" stroke-width="1.2" stroke-dasharray="4 4"/><polygon points="70,32 78,62 108,70 78,78 70,108 62,78 32,70 62,62" fill="${color || '#8c6f3e'}" fill-opacity="0.2" stroke-width="1.8"/></g>`
+      );
+    case 'botanical-fern':
+      return wrap(
+        `<g fill="none" stroke="${color || '#3f5a44'}" stroke-linecap="round" stroke-linejoin="round"><path d="M 70 132 C 66 96, 72 52, 74 12" stroke-width="3"/><path d="M 70 110 C 46 104, 34 94, 24 88 M 70 108 C 94 102, 108 92, 118 84 M 70 86 C 46 80, 34 70, 26 62 M 71 84 C 94 78, 106 68, 114 60 M 72 62 C 52 56, 42 46, 36 40 M 72 60 C 92 54, 102 44, 108 38 M 73 40 C 58 34, 52 28, 48 22 M 73 38 C 86 32, 94 26, 98 20" stroke-width="2.4"/></g>`
+      );
+    case 'botanical-leaf':
+      return wrap(
+        `<g fill="none" stroke="${color || '#4d6a52'}" stroke-linecap="round" stroke-linejoin="round"><path d="M 32 118 C 36 68, 66 28, 112 20 C 106 68, 76 108, 32 118 Z" fill="${color || '#4d6a52'}" fill-opacity="0.14" stroke-width="3"/><path d="M 22 128 C 46 104, 78 64, 110 22" stroke-width="2.4"/><path d="M 52 94 L 46 72 M 68 74 L 62 52 M 84 54 L 78 38 M 62 84 L 84 82 M 76 66 L 96 64" stroke-width="1.8"/></g>`
+      );
+    case 'compass-rose':
+      return wrap(
+        `<g fill="none" stroke="${color || '#3f5a44'}"><circle cx="70" cy="70" r="52" stroke-width="2"/><polygon points="70,12 80,60 128,70 80,80 70,128 60,80 12,70 60,60" fill="${color || '#3f5a44'}" fill-opacity="0.18" stroke-width="2"/><circle cx="70" cy="70" r="6" fill="${secondaryColor || '#9e3b2e'}" stroke="none"/></g>`
+      );
+    case 'scale-ruler':
+      return wrap(
+        `<g stroke="${color || '#2c362e'}" fill="none"><rect x="6" y="10" width="268" height="24" stroke-width="2"/><path d="M 26 10 V 22 M 46 10 V 18 M 66 10 V 26 M 86 10 V 18 M 106 10 V 22 M 126 10 V 18 M 146 10 V 26 M 166 10 V 18 M 186 10 V 22 M 206 10 V 18 M 226 10 V 26 M 246 10 V 18" stroke-width="1.8"/></g>`,
+        '0 0 280 44'
+      );
+    case 'riso-crop-marks':
+      return wrap(
+        `<g fill="none" stroke="${color || '#1e356d'}" stroke-width="2.6"><path d="M 10 34 H 34 V 10 M 106 10 V 34 H 130 M 130 106 H 106 V 130 M 34 130 V 106 H 10"/><circle cx="70" cy="70" r="14" stroke="${secondaryColor || '#e04832'}"/><line x1="48" y1="70" x2="92" y2="70" stroke="${secondaryColor || '#e04832'}"/><line x1="70" y1="48" x2="70" y2="92" stroke="${secondaryColor || '#e04832'}"/></g>`
+      );
+    case 'riso-halftone-orb':
+      return wrap(
+        `<g><circle cx="64" cy="64" r="46" fill="${color || '#1e356d'}" fill-opacity="0.82"/><circle cx="80" cy="78" r="42" fill="${secondaryColor || '#e04832'}" fill-opacity="0.68"/></g>`
+      );
+    case 'swiss-crosshair':
+      return wrap(
+        `<g fill="none" stroke="${color || '#141518'}" stroke-width="2.4"><circle cx="70" cy="70" r="42"/><line x1="70" y1="8" x2="70" y2="132"/><line x1="8" y1="70" x2="132" y2="70"/><circle cx="70" cy="70" r="6" fill="${secondaryColor || '#e03121'}" stroke="none"/></g>`
+      );
+    case 'swiss-axis-arrow':
+      return wrap(
+        `<g fill="none" stroke="${color || '#141518'}" stroke-width="3" stroke-linecap="square"><line x1="12" y1="22" x2="218" y2="22"/><polyline points="198,8 218,22 198,36"/><rect x="12" y="14" width="16" height="16" fill="${secondaryColor || '#e03121'}" stroke="none"/></g>`,
+        '0 0 240 44'
+      );
+    case 'monolith-arch-line':
+      return wrap(
+        `<g fill="none" stroke="${color || '#cca967'}" stroke-linecap="round"><path d="M 24 128 V 68 A 46 46 0 0 1 116 68 V 128" stroke-width="2"/><path d="M 34 128 V 69 A 36 36 0 0 1 106 69 V 128" stroke-width="1.1" stroke-dasharray="3 4" opacity="0.82"/><line x1="14" y1="128" x2="126" y2="128" stroke-width="1.6"/><polygon points="70,12 73,20 81,23 73,26 70,34 67,26 59,23 67,20" fill="${color || '#cca967'}" stroke="none"/></g>`
+      );
+    case 'monolith-corner-frame':
+      return wrap(
+        `<g fill="none" stroke="${color || '#cca967'}" stroke-linecap="square"><path d="M 16 118 V 16 H 118" stroke-width="2.5"/><path d="M 28 96 V 28 H 96" stroke-width="1.1" opacity="0.72"/><polygon points="16,10 22,16 16,22 10,16" fill="${color || '#cca967'}" stroke="none"/><circle cx="118" cy="16" r="3" fill="${color || '#cca967'}" stroke="none"/><circle cx="16" cy="118" r="3" fill="${color || '#cca967'}" stroke="none"/></g>`
+      );
+    case 'monolith-plinth-tag':
+      return wrap(
+        `<g fill="none" stroke="${color || '#cca967'}"><rect x="10" y="34" width="120" height="72" stroke-width="1.8"/><rect x="16" y="40" width="108" height="60" stroke-width="0.9" opacity="0.7"/><line x1="28" y1="70" x2="112" y2="70" stroke-width="0.9" opacity="0.6"/><text x="70" y="61" text-anchor="middle" font-size="11" font-weight="600" letter-spacing="3.2" fill="${color || '#cca967'}" font-family="monospace" stroke="none">ATELIER</text><text x="70" y="88" text-anchor="middle" font-size="12" font-weight="500" letter-spacing="2.8" fill="${secondaryColor || '#f0e7d6'}" font-family="Georgia, serif" stroke="none">MMXXVI</text></g>`
+      );
+    case 'botanical-pressed-flower':
+      return wrap(
+        `<g fill="none" stroke="${color || '#213328'}" stroke-linecap="round" stroke-linejoin="round"><path d="M 68 132 C 66 102, 70 78, 72 52" stroke-width="2.2"/><path d="M 68 104 C 46 98, 36 86, 44 78 C 54 84, 62 94, 68 104 Z" fill="${color || '#213328'}" fill-opacity="0.12" stroke-width="1.7"/><path d="M 70 92 C 92 86, 102 74, 94 66 C 84 72, 76 82, 70 92 Z" fill="${color || '#213328'}" fill-opacity="0.12" stroke-width="1.7"/><g transform="translate(72,42)" stroke-width="1.8"><ellipse cx="0" cy="-16" rx="7" ry="13" fill="${secondaryColor || '#9e422f'}" fill-opacity="0.14"/><ellipse cx="15" cy="-5" rx="7" ry="13" transform="rotate(72 15 -5)" fill="${secondaryColor || '#9e422f'}" fill-opacity="0.14"/><ellipse cx="10" cy="13" rx="7" ry="13" transform="rotate(144 10 13)" fill="${secondaryColor || '#9e422f'}" fill-opacity="0.14"/><ellipse cx="-10" cy="13" rx="7" ry="13" transform="rotate(-144 -10 13)" fill="${secondaryColor || '#9e422f'}" fill-opacity="0.14"/><ellipse cx="-15" cy="-5" rx="7" ry="13" transform="rotate(-72 -15 -5)" fill="${secondaryColor || '#9e422f'}" fill-opacity="0.14"/><circle cx="0" cy="0" r="5" fill="${secondaryColor || '#9e422f'}" stroke="none"/></g></g>`
+      );
+    case 'botanical-moth':
+      return wrap(
+        `<g fill="none" stroke="${color || '#213328'}" stroke-linecap="round" stroke-linejoin="round"><path d="M 70 36 L 70 108" stroke-width="3.2"/><path d="M 66 42 C 58 26, 48 22, 42 24 M 74 42 C 82 26, 92 22, 98 24" stroke-width="1.6"/><path d="M 68 54 C 42 30, 14 40, 18 68 C 22 86, 46 84, 68 74" fill="${color || '#213328'}" fill-opacity="0.12" stroke-width="2.1"/><path d="M 72 54 C 98 30, 126 40, 122 68 C 118 86, 94 84, 72 74" fill="${color || '#213328'}" fill-opacity="0.12" stroke-width="2.1"/><path d="M 68 78 C 46 82, 30 98, 42 114 C 52 122, 64 108, 68 96" fill="${secondaryColor || '#9e422f'}" fill-opacity="0.14" stroke-width="1.9"/><path d="M 72 78 C 94 82, 110 98, 98 114 C 88 122, 76 108, 72 96" fill="${secondaryColor || '#9e422f'}" fill-opacity="0.14" stroke-width="1.9"/><circle cx="38" cy="62" r="5.5" fill="${secondaryColor || '#9e422f'}" fill-opacity="0.65" stroke-width="1.2"/><circle cx="102" cy="62" r="5.5" fill="${secondaryColor || '#9e422f'}" fill-opacity="0.65" stroke-width="1.2"/></g>`
+      );
+    case 'botanical-wax-seal':
+      return wrap(
+        `<g><path d="M 70 14 C 82 12, 96 18, 106 28 C 118 38, 126 52, 124 68 C 128 84, 120 100, 108 110 C 96 122, 82 128, 66 125 C 50 128, 34 120, 24 106 C 14 94, 12 78, 16 62 C 14 46, 24 30, 38 22 C 50 14, 60 15, 70 14 Z" fill="${color || '#9e422f'}" fill-opacity="0.92"/><circle cx="70" cy="70" r="39" fill="none" stroke="${secondaryColor || '#f2ecdd'}" stroke-width="1.6" stroke-opacity="0.72"/><circle cx="70" cy="70" r="32" fill="none" stroke="${secondaryColor || '#f2ecdd'}" stroke-width="1" stroke-dasharray="3 3" stroke-opacity="0.58"/><path d="M 70 90 V 48 M 70 76 C 58 72, 54 64, 60 60 M 70 74 C 82 70, 86 62, 80 58 M 70 62 C 62 58, 60 52, 66 49 M 70 62 C 78 58, 80 52, 74 49" fill="none" stroke="${secondaryColor || '#f2ecdd'}" stroke-width="2.1" stroke-linecap="round"/></g>`
+      );
+    case 'riso-registration-bar':
+      return wrap(
+        `<g><rect x="8" y="48" width="20" height="44" fill="${color || '#1d3f7a'}" fill-opacity="0.92"/><rect x="32" y="48" width="20" height="44" fill="${color || '#1d3f7a'}" fill-opacity="0.55"/><rect x="56" y="48" width="20" height="44" fill="${secondaryColor || '#b52a19'}" fill-opacity="0.9"/><rect x="80" y="48" width="20" height="44" fill="#e8a838" fill-opacity="0.92"/><g fill="none" stroke="${color || '#1d3f7a'}" stroke-width="2"><circle cx="118" cy="70" r="12"/><line x1="102" y1="70" x2="134" y2="70"/><line x1="118" y1="54" x2="118" y2="86"/></g></g>`
+      );
+    case 'riso-wave-ribbon':
+      return wrap(
+        `<g fill="none" stroke-linecap="round"><path d="M 8 76 Q 36 42, 68 72 T 132 68" stroke="${secondaryColor || '#b52a19'}" stroke-width="6.5" opacity="0.82"/><path d="M 10 66 Q 38 32, 70 62 T 134 58" stroke="${color || '#1d3f7a'}" stroke-width="5.5" opacity="0.9"/><path d="M 10 86 Q 38 52, 70 82 T 134 78" stroke="#e8a838" stroke-width="2.4" stroke-dasharray="3 7"/></g>`
+      );
+    case 'riso-burst-seal':
+      return wrap(
+        `<g><polygon points="70,12 80,32 102,20 98,44 124,44 108,64 128,78 104,86 114,110 88,104 84,128 66,112 48,128 46,104 20,108 32,86 10,74 30,62 16,40 42,44 40,20 60,32" fill="${secondaryColor || '#1d3f7a'}" fill-opacity="0.28" transform="translate(5,5)"/><polygon points="70,12 80,32 102,20 98,44 124,44 108,64 128,78 104,86 114,110 88,104 84,128 66,112 48,128 46,104 20,108 32,86 10,74 30,62 16,40 42,44 40,20 60,32" fill="${color || '#b52a19'}"/><text x="70" y="67" text-anchor="middle" font-size="14" font-weight="800" letter-spacing="1.8" fill="#f6f0e4" font-family="monospace">PRESS</text><text x="70" y="84" text-anchor="middle" font-size="11" font-weight="700" letter-spacing="2" fill="#f6f0e4" font-family="monospace">ED.26</text></g>`
+      );
+    case 'swiss-dimension-line':
+      return wrap(
+        `<g fill="none" stroke="${color || '#18191c'}" stroke-width="2"><line x1="10" y1="54" x2="10" y2="86" stroke-width="2.4"/><line x1="130" y1="54" x2="130" y2="86" stroke-width="2.4"/><line x1="10" y1="70" x2="130" y2="70" stroke-width="1.8"/><polyline points="22,62 12,70 22,78" stroke="${secondaryColor || '#b82218'}" stroke-width="2.4"/><polyline points="118,62 128,70 118,78" stroke="${secondaryColor || '#b82218'}" stroke-width="2.4"/><text x="70" y="56" text-anchor="middle" font-size="12" font-weight="700" letter-spacing="2" fill="${color || '#18191c'}" font-family="monospace" stroke="none">1080 MM</text></g>`
+      );
+    case 'swiss-grid-matrix': {
+      const cells = Array.from({ length: 16 }, (_, idx) => {
+        const cx = 25 + (idx % 4) * 30;
+        const cy = 25 + Math.floor(idx / 4) * 30;
+        return idx === 5 || idx === 10
+          ? `<rect x="${cx - 6}" y="${cy - 6}" width="12" height="12" fill="${secondaryColor || '#b82218'}"/>`
+          : `<circle cx="${cx}" cy="${cy}" r="3.6" fill="${color || '#18191c'}" opacity="0.82"/>`;
+      }).join('');
+      return wrap(`<g>${cells}</g>`);
+    }
+    case 'swiss-angle-arc':
+      return wrap(
+        `<g fill="none" stroke="${color || '#18191c'}" stroke-width="2.2" stroke-linecap="square"><path d="M 24 116 L 24 24"/><path d="M 24 116 L 116 116"/><path d="M 24 44 A 72 72 0 0 1 96 116" stroke="${secondaryColor || '#b82218'}" stroke-width="2.4"/><path d="M 24 68 A 48 48 0 0 1 72 116" stroke-width="1.2" stroke-dasharray="4 4"/><line x1="24" y1="116" x2="86" y2="54" stroke-width="1.6"/><text x="86" y="46" font-size="13" font-weight="700" fill="${secondaryColor || '#b82218'}" font-family="monospace" stroke="none">45°</text></g>`
+      );
     default:
       return wrap(`<circle cx="70" cy="70" r="36" fill="${color}"/>`);
   }
@@ -2218,10 +3172,9 @@ export async function renderSlideToCanvas(
   if (!ctx) throw new Error('Canvas 2D context tidak tersedia');
 
   const imgCache = options?.preloadedImages ?? (await preloadSceneImages(project, mediaMap));
-  const ornamentRank = (lv?: OrnamentLevel) => (!lv || lv === 'minimal' ? 0 : lv === 'rich' ? 1 : 2);
-  const activeRank = ornamentRank(project.ornamentLevel ?? 'rich');
+  const activeOrnamentLevel = project.ornamentLevel ?? 'rich';
   const sorted = project.elements
-    .filter((el) => ornamentRank(el.ornamentTier) <= activeRank)
+    .filter((el) => isElementVisibleAtOrnamentLevel(el, activeOrnamentLevel))
     .sort((a, b) => a.zIndex - b.zIndex);
 
   ctx.save();
@@ -2249,7 +3202,7 @@ export async function renderSlideToCanvas(
     }
     ctx.translate(-el.width / 2, -el.height / 2);
 
-    await drawElement(ctx, el, imgCache, project.globalFilter);
+    await drawElement(ctx, el, imgCache, project.globalFilter, mediaMap);
     ctx.restore();
   }
 
@@ -2289,14 +3242,15 @@ async function drawElement(
   ctx: CanvasRenderingContext2D,
   el: SceneElement,
   imgCache: Map<string, HTMLImageElement>,
-  globalFilter: FilmFilter
+  globalFilter: FilmFilter,
+  mediaMap: Record<string, MediaAsset>
 ) {
   switch (el.kind) {
     case 'background':
       drawBackgroundElement(ctx, el, imgCache, globalFilter);
       break;
     case 'photoFrame':
-      drawPhotoFrameElement(ctx, el, imgCache, globalFilter);
+      drawPhotoFrameElement(ctx, el, imgCache, globalFilter, mediaMap);
       break;
     case 'cutout':
       drawCutoutElement(ctx, el, imgCache, globalFilter);

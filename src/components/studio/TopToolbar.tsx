@@ -92,7 +92,7 @@ export const TopToolbar: React.FC = () => {
           aria-label="Pilih Tema"
           value={project.themeId}
           onChange={(e) => switchTheme(e.target.value as ThemeId)}
-          className="bg-zinc-900 border border-zinc-700/80 text-zinc-100 text-xs font-semibold rounded-lg px-2 py-1.5 focus:outline-none focus:border-amber-400 max-w-[148px] shrink-0"
+          className="bg-zinc-900 border border-zinc-700/80 text-zinc-100 text-xs font-semibold rounded-lg px-2 py-1.5 focus:outline-none focus:border-amber-400 max-w-[188px] shrink-0"
         >
           {THEME_LIST.map((t) => (
             <option key={t.id} value={t.id}>
@@ -147,17 +147,18 @@ export const TopToolbar: React.FC = () => {
           <option value="maximalist">Kepadatan: Maksimalis (155+ Foto)</option>
         </select>
 
-        {/* Ornament Level Selector */}
+        {/* 4-Level Ornament Mode Selector */}
         <select
           aria-label="Level Ornamen Coretan"
           value={project.ornamentLevel ?? 'rich'}
           onChange={(e) => setOrnamentLevel(e.target.value as OrnamentLevel)}
-          className="bg-zinc-900 border border-zinc-700/80 text-sky-300 text-xs font-semibold rounded-lg px-2 py-1.5 focus:outline-none focus:border-sky-400 hidden lg:block max-w-[142px] shrink-0"
-          title="Atur keramaian coretan, karakter abstrak, & ornamen"
+          className="bg-zinc-900 border border-zinc-700/80 text-sky-300 text-xs font-semibold rounded-lg px-2 py-1.5 focus:outline-none focus:border-sky-400 hidden lg:block max-w-[162px] shrink-0"
+          title="Pilih 4 mode ornamen: Zero (0 stiker), Minimalist (1–2 hero), Estetik Kaya (kuratorial), atau Maximalist (berlapis + seam)"
         >
-          <option value="minimal">Ornamen: Minimal</option>
+          <option value="none">Ornamen: Zero (0)</option>
+          <option value="minimal">Ornamen: Minimalist</option>
           <option value="rich">Ornamen: Estetik Kaya</option>
-          <option value="maximalist">Ornamen: Maximalist Doodle</option>
+          <option value="maximalist">Ornamen: Maximalist</option>
         </select>
 
         {/* Freehand Chalk / Marker Brush Toggle */}

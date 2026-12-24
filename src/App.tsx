@@ -8,6 +8,7 @@ import { RightInspector } from './components/studio/RightInspector';
 import { InstagramPreviewModal } from './components/modals/InstagramPreviewModal';
 import { ExportModal } from './components/modals/ExportModal';
 import { OrientationModal } from './components/modals/OrientationModal';
+import { ContactSheetModal } from './components/modals/ContactSheetModal';
 
 export const App: React.FC = () => {
   const initialize = useStudioStore((s) => s.initialize);
@@ -31,6 +32,7 @@ export const App: React.FC = () => {
       <InstagramPreviewModal />
       <ExportModal />
       <OrientationModal />
+      <ContactSheetModal />
 
       {/* Floating Toast Notification */}
       {toast && (

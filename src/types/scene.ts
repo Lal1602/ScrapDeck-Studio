@@ -2,9 +2,19 @@ export type AspectRatio = '4:5' | '1:1' | '3:4';
 
 export type DensityMode = 'light' | 'balanced' | 'maximalist';
 
-export type OrnamentLevel = 'minimal' | 'rich' | 'maximalist';
+export type OrnamentLevel = 'none' | 'minimal' | 'rich' | 'maximalist';
 
-export type ThemeId = 'snapcore' | 'street' | 'archive' | 'zine';
+export type ThemeId =
+  | 'snapcore'
+  | 'street'
+  | 'archive'
+  | 'zine'
+  | 'monolith'
+  | 'herbarium'
+  | 'risograph'
+  | 'swiss';
+
+export type QuoteMoodId = 'travel' | 'hangout' | 'poetic' | 'witty' | 'minimal';
 
 export type FilmFilter =
   | 'none'
@@ -32,8 +42,8 @@ export interface PhotoSlot {
   panY: number; // -1 to 1
   zoom: number; // 1 to 3
   filter: FilmFilter;
-  /** 'cover' fills frame completely; 'contain' shows entire photo uncropped inside a clean mat */
-  fitMode?: 'cover' | 'contain';
+  /** 'cover' fills frame; 'contain' shows uncropped on dark mat; 'editorial-mat' renders atmospheric gallery mat */
+  fitMode?: 'cover' | 'contain' | 'editorial-mat';
   label?: string;
 }
 
@@ -93,7 +103,20 @@ export type PhotoFrameVariant =
   | 'phone-mockup'
   | 'plain-rounded'
   | 'airplane-window'
-  | 'crt-monitor';
+  | 'crt-monitor'
+  // V7 Highcraft Bespoke Frame Primitives (100% exclusive per new template world)
+  | 'museum-mat'
+  | 'arch-niche'
+  | 'folio-plate'
+  | 'specimen-mount'
+  | 'pressed-frame'
+  | 'wax-seal-card'
+  | 'riso-duotone-frame'
+  | 'obi-strip-card'
+  | 'contact-loupe'
+  | 'blueprint-frame'
+  | 'swiss-module'
+  | 'index-folio';
 
 export interface PhotoFrameElement extends BaseElement {
   kind: 'photoFrame';
@@ -140,7 +163,15 @@ export type WidgetVariant =
   | 'camera-hud'
   | 'book-quote'
   | 'starburst-badge'
-  | 'micro-callout';
+  | 'micro-callout'
+  // V7 Highcraft Bespoke Widget Primitives
+  | 'gallery-placard'
+  | 'specimen-label'
+  | 'field-compass'
+  | 'riso-stamp'
+  | 'vertical-obi'
+  | 'drafting-scale'
+  | 'spec-table';
 
 export interface ReceiptItem {
   label: string;
@@ -169,7 +200,11 @@ export type TextVariant =
   | 'highlighter'
   | 'outlined-bubble'
   | 'curved-arch'
-  | 'hollow-chalk';
+  | 'hollow-chalk'
+  // V7 Highcraft Expressive Typography Primitives
+  | 'vertical-margin'
+  | 'editorial-numeral'
+  | 'editorial-pullquote';
 
 export interface TextElement extends BaseElement {
   kind: 'text';
@@ -227,7 +262,31 @@ export type StickerVariant =
   | 'organic-blob-outline'
   | 'mini-crown'
   | 'dotted-star-trail'
-  | 'wind-puffs';
+  | 'wind-puffs'
+  // V7 Highcraft Bespoke Ornaments & Technical Engravings
+  | 'brass-rule'
+  | 'museum-seal'
+  | 'botanical-fern'
+  | 'botanical-leaf'
+  | 'compass-rose'
+  | 'scale-ruler'
+  | 'riso-crop-marks'
+  | 'riso-halftone-orb'
+  | 'swiss-crosshair'
+  | 'swiss-axis-arrow'
+  // V8 12 Sovereign Editorial Collector Ornaments (3 per Highcraft World)
+  | 'monolith-arch-line'
+  | 'monolith-corner-frame'
+  | 'monolith-plinth-tag'
+  | 'botanical-pressed-flower'
+  | 'botanical-moth'
+  | 'botanical-wax-seal'
+  | 'riso-registration-bar'
+  | 'riso-wave-ribbon'
+  | 'riso-burst-seal'
+  | 'swiss-dimension-line'
+  | 'swiss-grid-matrix'
+  | 'swiss-angle-arc';
 
 export interface StickerElement extends BaseElement {
   kind: 'sticker';
@@ -284,6 +343,7 @@ export interface CarouselProject {
   id: string;
   name: string;
   themeId: ThemeId;
+  quoteMood?: QuoteMoodId;
   aspectRatio: AspectRatio;
   slideCount: number; // 4..20
   density: DensityMode;

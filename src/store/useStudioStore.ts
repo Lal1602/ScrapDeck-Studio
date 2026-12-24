@@ -13,6 +13,7 @@ import {
   PhotoFrameElement,
   PhotoFrameVariant,
   PhotoSlot,
+  QuoteMoodId,
   SceneElement,
   SLIDE_WIDTH,
   StickerElement,
@@ -23,6 +24,8 @@ import {
   WidgetElement,
   WidgetVariant,
 } from '../types/scene';
+import { QUOTE_MOOD_PACKS } from '../data/quotes';
+import { decodeUniversalImageFile, isSupportedImageFile } from '../utils/imageImport';
 import {
   computeRectOverlapRatio,
   countForegroundPhotoSlots,
@@ -32,13 +35,13 @@ import {
   ScenicBgPresetId,
 } from '../templates/blueprintEngine';
 import { THEME_DEFINITIONS } from '../templates/themes';
-import { analyzeImageFromUrl, AutoFillMode, computeSmartAssignments } from '../utils/colorAnalysis';
+import { hasSynthesizedOrnamentLayers, synthesizeThemeOrnaments } from '../templates/ornamentEngine';
+import { analyzeImageFromUrl, AutoFillMode, computeSmartAssignments, estimateSlotAspectRatio } from '../utils/colorAnalysis';
 import { generateDemoMediaAssets } from '../utils/demoPhotos';
 import { getSlideHeight } from '../utils/geometry';
 import {
   bakeRotatedImageBlob,
   detectVisualOrientationLocal,
-  normalizeExifOrientationIfNeeded,
   OrientationSuggestion,
   QuarterRotation,
 } from '../utils/orientation';
@@ -100,6 +103,9 @@ export interface StudioState {
   showPreviewModal: boolean;
   showExportModal: boolean;
   showOrientationModal: boolean;
+  showContactSheet: boolean;
+  selectedMediaIds: string[];
+  uploadProgress: { active: boolean; current: number; total: number; label: string } | null;
   orientationSuggestions: Record<string, OrientationSuggestion>;
   isScanningOrientation: boolean;
   keepScenicBackgrounds: boolean;
@@ -133,7 +139,8 @@ export interface StudioState {
   applyScenicBackgroundPreset: (presetId: ScenicBgPresetId) => void;
   fitSlotsToUserPhotos: (mode?: AutoFillMode) => void;
   autoFitFramesToPhotos: (targetElementId?: string) => number;
-  setAllSlotsFitMode: (mode: 'cover' | 'contain') => void;
+  setAllSlotsFitMode: (mode: 'cover' | 'contain' | 'editorial-mat') => void;
+  applyQuoteMoodPack: (mood: QuoteMoodId) => void;
   setPaperGrainOpacity: (val: number) => void;
   setCrumpledPaperOpacity: (val: number) => void;
   setProjectName: (name: string) => void;
@@ -157,6 +164,9 @@ export interface StudioState {
   setShowPreviewModal: (open: boolean) => void;
   setShowExportModal: (open: boolean) => void;
   setShowOrientationModal: (open: boolean) => void;
+  setShowContactSheet: (open: boolean) => void;
+  setSelectedMediaIds: (ids: string[]) => void;
+  clearSelectedMediaIds: () => void;
   setOrientationSuggestions: (updates: Record<string, OrientationSuggestion>, replace?: boolean) => void;
   dismissOrientationSuggestion: (mediaId: string) => void;
   runLocalOrientationScan: (mediaIds?: string[]) => Promise<number>;
@@ -183,6 +193,7 @@ export interface StudioState {
   // Bulk photo management
   uploadUserFiles: (files: FileList | File[]) => Promise<number>;
   removeUserMedia: (mediaId: string) => Promise<void>;
+  removeUserMediaBatch: (mediaIds: string[]) => Promise<number>;
   smartAutoFill: (mode: AutoFillMode, options?: { onlyEmpty?: boolean; includeBackgrounds?: boolean }) => void;
   clearAllPhotoSlots: () => void;
   restoreDemoPhotos: () => void;
@@ -215,6 +226,9 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   showPreviewModal: false,
   showExportModal: false,
   showOrientationModal: false,
+  showContactSheet: false,
+  selectedMediaIds: [],
+  uploadProgress: null,
   orientationSuggestions: {},
   isScanningOrientation: false,
   keepScenicBackgrounds: true,
@@ -262,8 +276,19 @@ export const useStudioStore = create<StudioState>((set, get) => ({
 
         const savedDraft = await loadProjectAutoDraft();
         if (savedDraft && Array.isArray(savedDraft.elements) && savedDraft.elements.length > 0) {
+          const slideH = getSlideHeight(savedDraft.aspectRatio ?? '4:5');
+          const hydratedElements = hasSynthesizedOrnamentLayers(savedDraft.elements)
+            ? savedDraft.elements
+            : synthesizeThemeOrnaments(
+                savedDraft.elements,
+                savedDraft.themeId ?? 'snapcore',
+                savedDraft.slideCount ?? 20,
+                slideH,
+                savedDraft.quoteMood ?? THEME_DEFINITIONS[savedDraft.themeId ?? 'snapcore']?.defaultQuoteMood ?? 'hangout'
+              );
           const normalizedDraft: CarouselProject = {
             ...savedDraft,
+            elements: hydratedElements,
             ornamentLevel: savedDraft.ornamentLevel ?? 'rich',
             crumpledPaperOpacity: savedDraft.crumpledPaperOpacity ?? 0,
           };
@@ -321,6 +346,8 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     state.pushHistory();
     const userPhotos = Object.values(state.mediaMap).filter((m) => !m.isDemo && !m.isCutout);
     const hasUser = preserveUserPhotos && userPhotos.length > 0;
+    const targetDef = THEME_DEFINITIONS[themeId];
+    const useScenic = !targetDef.usesTactileCanvas && state.keepScenicBackgrounds;
     const nextProject = generateThemeProject(
       themeId,
       state.project.slideCount,
@@ -328,23 +355,26 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       state.project.density,
       {
         fillWithDemo: !hasUser,
-        fillBackgroundsWithDemo: !hasUser || state.keepScenicBackgrounds,
-        scenicPreset: state.keepScenicBackgrounds ? state.activeScenicPreset : undefined,
+        fillBackgroundsWithDemo: !hasUser || useScenic,
+        scenicPreset: useScenic ? state.activeScenicPreset : undefined,
         ornamentLevel: state.project.ornamentLevel ?? 'rich',
+        quoteMood: state.project.quoteMood ?? targetDef.defaultQuoteMood,
       }
     );
 
     if (hasUser) {
-      const assignments = computeSmartAssignments(nextProject.elements, userPhotos, 'chronological', {
-        includeBackgrounds: !state.keepScenicBackgrounds,
+      const assignments = computeSmartAssignments(nextProject.elements, userPhotos, 'ratio-fit', {
+        includeBackgrounds: !targetDef.usesTactileCanvas && !state.keepScenicBackgrounds,
         onlyEmpty: false,
       });
       applyAssignmentsToProject(nextProject, assignments);
+      fitSingleFramesInProject(nextProject, state.mediaMap);
+      applySmartEditorialMatFallback(nextProject, state.mediaMap);
     }
 
-    set({ project: nextProject, selectedId: null });
+    set({ project: nextProject, selectedId: null, swapSource: null, cropTarget: null });
     scheduleAutoSave(nextProject);
-    state.notify(`Tema diganti ke ${THEME_DEFINITIONS[themeId].name}`, 'success');
+    state.notify(`Tema diganti ke ${targetDef.name}`, 'success');
   },
 
   setSlideCount: (count) => {
@@ -354,6 +384,8 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     state.pushHistory();
     const userPhotos = Object.values(state.mediaMap).filter((m) => !m.isDemo && !m.isCutout);
     const hasUser = userPhotos.length > 0;
+    const themeDef = THEME_DEFINITIONS[state.project.themeId];
+    const preserveBackdrop = themeDef.usesTactileCanvas || state.keepScenicBackgrounds;
     const nextProject = generateThemeProject(
       state.project.themeId,
       safe,
@@ -362,16 +394,18 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       {
         fillWithDemo: !hasUser,
         fillBackgroundsWithDemo: !hasUser || state.keepScenicBackgrounds,
-        scenicPreset: state.keepScenicBackgrounds ? state.activeScenicPreset : undefined,
+        scenicPreset: !themeDef.usesTactileCanvas && state.keepScenicBackgrounds ? state.activeScenicPreset : undefined,
         ornamentLevel: state.project.ornamentLevel ?? 'rich',
+        quoteMood: state.project.quoteMood,
       }
     );
     if (hasUser) {
-      const assignments = computeSmartAssignments(nextProject.elements, userPhotos, 'chronological', {
-        includeBackgrounds: !state.keepScenicBackgrounds,
+      const assignments = computeSmartAssignments(nextProject.elements, userPhotos, 'ratio-fit', {
+        includeBackgrounds: !preserveBackdrop,
         onlyEmpty: false,
       });
       applyAssignmentsToProject(nextProject, assignments);
+      applySmartEditorialMatFallback(nextProject, state.mediaMap);
     }
     set({
       project: nextProject,
@@ -413,6 +447,8 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     state.pushHistory();
     const userPhotos = Object.values(state.mediaMap).filter((m) => !m.isDemo && !m.isCutout);
     const hasUser = userPhotos.length > 0;
+    const themeDef = THEME_DEFINITIONS[state.project.themeId];
+    const preserveBackdrop = themeDef.usesTactileCanvas || state.keepScenicBackgrounds;
     const nextProject = generateThemeProject(
       state.project.themeId,
       state.project.slideCount,
@@ -421,16 +457,18 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       {
         fillWithDemo: !hasUser,
         fillBackgroundsWithDemo: !hasUser || state.keepScenicBackgrounds,
-        scenicPreset: state.keepScenicBackgrounds ? state.activeScenicPreset : undefined,
+        scenicPreset: !themeDef.usesTactileCanvas && state.keepScenicBackgrounds ? state.activeScenicPreset : undefined,
         ornamentLevel: state.project.ornamentLevel ?? 'rich',
+        quoteMood: state.project.quoteMood,
       }
     );
     if (hasUser) {
-      const assignments = computeSmartAssignments(nextProject.elements, userPhotos, 'chronological', {
-        includeBackgrounds: !state.keepScenicBackgrounds,
+      const assignments = computeSmartAssignments(nextProject.elements, userPhotos, 'ratio-fit', {
+        includeBackgrounds: !preserveBackdrop,
         onlyEmpty: false,
       });
       applyAssignmentsToProject(nextProject, assignments);
+      applySmartEditorialMatFallback(nextProject, state.mediaMap);
     }
     set({ project: nextProject, selectedId: null });
     scheduleAutoSave(nextProject);
@@ -507,8 +545,10 @@ export const useStudioStore = create<StudioState>((set, get) => ({
           (el.shapeMask === 'free' || Boolean(state.mediaMap[el.mediaId]?.isCutout)))
     );
 
+    const prevDef = THEME_DEFINITIONS[prevProject.themeId];
+    const useScenic = !prevDef.usesTactileCanvas && keepBg;
     const nextDensity: DensityMode = userPhotos.length > 105 ? 'maximalist' : prevProject.density;
-    // Rebuild cleanly with V5 anti-overlap packing tuned to the exact photo count so no photo covers another
+    // Rebuild cleanly with V7 anti-overlap packing tuned to the exact photo count so no photo covers another
     const working = generateThemeProject(
       prevProject.themeId,
       prevProject.slideCount,
@@ -516,9 +556,10 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       nextDensity,
       {
         fillWithDemo: false,
-        fillBackgroundsWithDemo: keepBg,
-        scenicPreset: keepBg ? state.activeScenicPreset : undefined,
+        fillBackgroundsWithDemo: useScenic,
+        scenicPreset: useScenic ? state.activeScenicPreset : undefined,
         ornamentLevel: prevProject.ornamentLevel ?? 'rich',
+        quoteMood: prevProject.quoteMood ?? prevDef.defaultQuoteMood,
         projectName: prevProject.name,
         targetForegroundSlots: userPhotos.length,
       }
@@ -545,8 +586,8 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       working.elements.push(...extras);
     }
 
-    // Ensure scenic backgrounds stay intact if keepScenicBackgrounds is enabled
-    if (keepBg) {
+    // Ensure scenic backgrounds stay intact if keepScenicBackgrounds is enabled on photo-wall themes
+    if (useScenic) {
       const preset = SCENIC_BG_PRESETS[state.activeScenicPreset] ?? SCENIC_BG_PRESETS['alpine-snow'];
       const sortedBgs = working.elements.filter((el) => el.kind === 'background').sort((a, b) => a.x - b.x);
       sortedBgs.forEach((bg, idx) => {
@@ -558,20 +599,24 @@ export const useStudioStore = create<StudioState>((set, get) => ({
 
     // Fill EVERY photo cleanly into ratio-matched foreground frames!
     const assignments = computeSmartAssignments(working.elements, userPhotos, mode, {
-      includeBackgrounds: !keepBg,
+      includeBackgrounds: !prevDef.usesTactileCanvas && !keepBg,
       onlyEmpty: false,
     });
     const filled = applyAssignmentsToProject(working, assignments);
 
-    // Gently auto-fit single-photo frames (polaroid/torn/stamp/postcard) to match their assigned photo's aspect ratio cleanly
-    fitSingleFramesInProject(working, state.mediaMap);
+    // Gently auto-fit single-photo frames to match their assigned photo's natural aspect ratio cleanly
+    const morphed = fitSingleFramesInProject(working, state.mediaMap);
+    // Creative Highcraft Fallback: any remaining slot with extreme aspect mismatch (e.g. 16:9 panorama in narrow slot)
+    // automatically gets Museum Editorial-Mat framing instead of brutal cropping!
+    const matted = applySmartEditorialMatFallback(working, state.mediaMap);
 
     working.updatedAt = Date.now();
     set({ project: working, selectedId: null, swapSource: null, cropTarget: null });
     scheduleAutoSave(working);
     const finalFg = countForegroundPhotoSlots(working.elements);
+    const craftNote = matted > 0 ? ` · ${matted} rasio ekstrem dibingkai Mat Galeri` : morphed > 0 ? ` · ${morphed} bingkai disesuaikan` : '';
     state.notify(
-      `Siap! ${finalFg} slot anti-tumpuk terpasang — ${Math.min(userPhotos.length, filled)}/${userPhotos.length} foto masuk & auto-fit rasio${keepBg ? ' (BG pemandangan terjaga)' : ''}!`,
+      `Siap! ${finalFg} slot anti-tumpuk — ${Math.min(userPhotos.length, filled)}/${userPhotos.length} foto masuk pas rasio${craftNote}!`,
       'success'
     );
   },
@@ -619,11 +664,91 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     set({ project: updated });
     scheduleAutoSave(updated);
     state.notify(
-      mode === 'contain'
-        ? 'Semua bingkai diatur ke Fit Utuh (seluruh foto terlihat tanpa terpotong)'
-        : 'Semua bingkai dikembalikan ke Isi Penuh (Cover)',
+      mode === 'editorial-mat'
+        ? 'Semua bingkai diatur ke Mat Galeri (utuh tanpa crop + bingkai atmosfer museum)'
+        : mode === 'contain'
+          ? 'Semua bingkai diatur ke Fit Utuh (seluruh foto terlihat tanpa terpotong)'
+          : 'Semua bingkai dikembalikan ke Isi Penuh (Cover)',
       'success'
     );
+  },
+
+  applyQuoteMoodPack: (mood) => {
+    const state = get();
+    const pack = QUOTE_MOOD_PACKS[mood];
+    if (!pack) return;
+    state.pushHistory();
+
+    let capIdx = 0;
+    let qIdx = 0;
+    let callIdx = 0;
+    let chatIdx = 0;
+    let songIdx = 0;
+    let recIdx = 0;
+    let headIdx = 0;
+
+    const updated: CarouselProject = {
+      ...state.project,
+      quoteMood: mood,
+      updatedAt: Date.now(),
+      elements: state.project.elements.map((el) => {
+        if (el.kind === 'photoFrame') {
+          if (el.variant === 'polaroid' || el.variant === 'museum-mat' || el.variant === 'specimen-mount' || el.variant === 'obi-strip-card') {
+            return { ...el, caption: pack.captions[capIdx++ % pack.captions.length] };
+          }
+          if (el.variant === 'postcard' || el.variant === 'wax-seal-card') {
+            const q = pack.quotes[qIdx++ % pack.quotes.length];
+            return { ...el, caption: q.title, subCaption: q.text };
+          }
+          if (el.variant === 'spiral-notebook') {
+            const q = pack.quotes[qIdx++ % pack.quotes.length];
+            return { ...el, caption: pack.captions[capIdx++ % pack.captions.length], subCaption: q.title };
+          }
+          return el;
+        }
+        if (el.kind === 'widget') {
+          if (el.variant === 'book-quote' || el.variant === 'gallery-placard' || el.variant === 'sticky-note') {
+            const q = pack.quotes[qIdx++ % pack.quotes.length];
+            return { ...el, title: q.title, subtitle: q.text, dateText: q.author ?? el.dateText };
+          }
+          if (el.variant === 'micro-callout') {
+            return { ...el, title: pack.callouts[callIdx++ % pack.callouts.length] };
+          }
+          if (el.variant === 'imessage') {
+            return { ...el, title: pack.chatLines[chatIdx++ % pack.chatLines.length] };
+          }
+          if (el.variant === 'spotify') {
+            const song = pack.soundtracks[songIdx++ % pack.soundtracks.length];
+            return { ...el, title: song.title, subtitle: song.subtitle };
+          }
+          if (el.variant === 'receipt') {
+            const rec = pack.receipts[recIdx++ % pack.receipts.length];
+            return { ...el, title: rec.title, subtitle: rec.subtitle, items: rec.items };
+          }
+          return el;
+        }
+        if (el.kind === 'text') {
+          if (el.variant === 'editorial-pullquote') {
+            const q = pack.quotes[qIdx++ % pack.quotes.length];
+            return { ...el, content: q.text };
+          }
+          if (el.variant === 'highlighter' || el.variant === 'tape-label') {
+            return { ...el, content: pack.captions[capIdx++ % pack.captions.length] };
+          }
+          if (el.variant === 'curved-arch') {
+            const q = pack.quotes[qIdx++ % pack.quotes.length];
+            return { ...el, content: `${q.title} · ${pack.captions[capIdx++ % pack.captions.length]}` };
+          }
+          if (el.variant !== 'editorial-numeral' && el.variant !== 'vertical-margin' && el.x < SLIDE_WIDTH) {
+            return { ...el, content: pack.headlines[headIdx++ % pack.headlines.length] };
+          }
+        }
+        return el;
+      }),
+    };
+    set({ project: updated });
+    scheduleAutoSave(updated);
+    state.notify(`Paket quotes "${pack.name}" diterapkan ke seluruh ${updated.slideCount} slide!`, 'success');
   },
 
   setGlobalFilter: (filter) => {
@@ -679,11 +804,29 @@ export const useStudioStore = create<StudioState>((set, get) => ({
 
   setOrnamentLevel: (level) => {
     const state = get();
-    const updated = { ...state.project, ornamentLevel: level, updatedAt: Date.now() };
+    const proj = state.project;
+    // Instant auto-backfill on existing/loaded drafts WITHOUT touching, moving, or clearing a single user photo!
+    let nextElements = proj.elements;
+    if (!hasSynthesizedOrnamentLayers(proj.elements)) {
+      const slideH = getSlideHeight(proj.aspectRatio);
+      nextElements = synthesizeThemeOrnaments(
+        proj.elements,
+        proj.themeId,
+        proj.slideCount,
+        slideH,
+        proj.quoteMood ?? THEME_DEFINITIONS[proj.themeId]?.defaultQuoteMood ?? 'hangout'
+      );
+    }
+    const updated = { ...proj, elements: nextElements, ornamentLevel: level, updatedAt: Date.now() };
     set({ project: updated });
     scheduleAutoSave(updated);
-    const label = level === 'minimal' ? 'Minimal' : level === 'rich' ? 'Estetik Kaya' : 'Maximalist Doodle';
-    state.notify(`Level ornamen: ${label}`, 'info');
+    const labelMap: Record<OrnamentLevel, string> = {
+      none: 'Zero Ornamen (Murni Foto)',
+      minimal: 'Minimalist (Heroic Clean)',
+      rich: 'Estetik Kaya (Kuratorial)',
+      maximalist: 'Maximalist (Berlapis + Seam)',
+    };
+    state.notify(`Level ornamen: ${labelMap[level] ?? level}`, 'info');
   },
 
   setPaperGrainOpacity: (val) => {
@@ -825,6 +968,9 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   setShowPreviewModal: (open) => set({ showPreviewModal: open }),
   setShowExportModal: (open) => set({ showExportModal: open }),
   setShowOrientationModal: (open) => set({ showOrientationModal: open }),
+  setShowContactSheet: (open) => set({ showContactSheet: open }),
+  setSelectedMediaIds: (ids) => set({ selectedMediaIds: ids }),
+  clearSelectedMediaIds: () => set({ selectedMediaIds: [] }),
 
   setOrientationSuggestions: (updates, replace = false) =>
     set((s) => ({
@@ -1193,6 +1339,18 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       'plain-rounded': { name: 'Kartu Border Bersih', width: 440, height: 495, slots: makeS(1), frameColor: '#ffffff', caption: '' },
       'airplane-window': { name: 'Jendela Pesawat', width: 405, height: 550, slots: makeS(1), frameColor: '#e2e8f0', accentColor: '#64748b', caption: 'WINDOW SEAT' },
       'crt-monitor': { name: 'Retro CRT Monitor', width: 510, height: 525, slots: makeS(1), frameColor: '#d6cfc0', accentColor: '#34d399', caption: 'RETRO CRT-98' },
+      'museum-mat': { name: 'Museum Passe-Partout', width: 470, height: 540, slots: makeS(1), frameColor: '#f5f0e7', accentColor: '#a68754', caption: 'PLATE I', subCaption: 'ARCHIVAL' },
+      'arch-niche': { name: 'Jendela Lengkung Galeri', width: 450, height: 670, slots: makeS(1), frameColor: '#f4efe6', accentColor: '#a68754', caption: 'ARCH NICHE' },
+      'folio-plate': { name: 'Exhibition Folio 4-Plate', width: 780, height: 640, slots: makeS(4), frameColor: '#f5f0e7', accentColor: '#a68754', caption: 'EXHIBITION FOLIO', subCaption: 'PLATES 01–04' },
+      'specimen-mount': { name: 'Herbarium Specimen 4-Up', width: 740, height: 640, slots: makeS(4), frameColor: '#f5f0e3', accentColor: '#2f4538', caption: 'SPECIMEN SHEET', subCaption: 'FIELD ARCHIVE' },
+      'pressed-frame': { name: 'Pressed Cotton Frame', width: 460, height: 580, slots: makeS(1), frameColor: '#f7f2e7', accentColor: '#2f4538', caption: 'PRESSED FOLIO', subCaption: 'N 07° · E 112°' },
+      'wax-seal-card': { name: 'Kartu Stempel Lilin', width: 760, height: 390, slots: makeS(1), frameColor: '#f4eee0', accentColor: '#8b5e3c', caption: 'FIELD NOTE', subCaption: 'Collected in calm afternoon light.' },
+      'riso-duotone-frame': { name: 'Risograph Duotone 2-Up', width: 740, height: 495, slots: makeS(2), frameColor: '#f6f0e4', accentColor: '#d94832', caption: 'RISO PRESS', subCaption: '2-TONE INK' },
+      'obi-strip-card': { name: 'Kartu Pita Obi Jepang', width: 530, height: 470, slots: makeS(1), frameColor: '#f6f0e4', accentColor: '#d94832', caption: 'TOKYO PRESS' },
+      'contact-loupe': { name: 'Riso Contact Sheet 4-Up', width: 780, height: 590, slots: makeS(4), frameColor: '#1d355e', accentColor: '#e8a838', caption: 'CONTACT SHEET', subCaption: '01—04' },
+      'blueprint-frame': { name: 'Drafting Blueprint Frame', width: 500, height: 520, slots: makeS(1), frameColor: '#f0eee8', accentColor: '#1b498c', caption: 'FIG. 01', subCaption: 'SCALE 1:100' },
+      'swiss-module': { name: 'Swiss Grid Module 4-Up', width: 780, height: 600, slots: makeS(4), frameColor: '#f2f0ea', accentColor: '#d12c20', caption: 'MODULAR PLATE', subCaption: 'GRID 5:7' },
+      'index-folio': { name: 'Swiss Index Folio', width: 520, height: 610, slots: makeS(2), frameColor: '#f2f0ea', accentColor: '#d12c20', caption: '01' },
     };
 
     const spec = specs[variant];
@@ -1372,6 +1530,83 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         accentColor: '#ffffff',
         arrowDir: 'down-left',
       },
+      'gallery-placard': {
+        name: 'Plakat Galeri Museum',
+        width: 440,
+        height: 300,
+        title: 'CURATORIAL NOTE',
+        subtitle: 'Restraint gives every frame the silence it needs to speak.',
+        dateText: 'NO. 2026',
+        bgColor: '#f5f0e7',
+        textColor: '#221f1b',
+        accentColor: '#a68754',
+      },
+      'specimen-label': {
+        name: 'Label Spesimen Herbarium',
+        width: 460,
+        height: 280,
+        title: 'FIELD ATLAS',
+        subtitle: 'Collected under calm afternoon light, pressed & archived in sequence.',
+        dateText: 'N 07° · E 112°',
+        bgColor: '#f6f1e4',
+        textColor: '#243228',
+        accentColor: '#2f4538',
+      },
+      'field-compass': {
+        name: 'Kompas Lapangan',
+        width: 195,
+        height: 195,
+        title: 'N 07° · 2026',
+        subtitle: '',
+        dateText: '',
+        bgColor: '#f4eee0',
+        textColor: '#243228',
+        accentColor: '#2f4538',
+      },
+      'riso-stamp': {
+        name: 'Stempel Risograph',
+        width: 380,
+        height: 290,
+        title: 'LIMITED PRINT',
+        subtitle: '2-tone risograph edition.',
+        dateText: 'NO. 20',
+        bgColor: '#f6f0e4',
+        textColor: '#d94832',
+        accentColor: '#1e3a6d',
+      },
+      'vertical-obi': {
+        name: 'Pita Obi Vertikal Jepang',
+        width: 86,
+        height: 560,
+        title: 'TOKYO PRESS · EDITION',
+        subtitle: '',
+        dateText: '26',
+        bgColor: '#d94832',
+        textColor: '#f6f0e4',
+        accentColor: '#1e3a6d',
+      },
+      'drafting-scale': {
+        name: 'Skala Drafting Arsitektur',
+        width: 820,
+        height: 68,
+        title: 'SCALE 1:100',
+        subtitle: 'SWISS GRID · MM',
+        dateText: 'REV. 2026',
+        bgColor: '#f0eee8',
+        textColor: '#18191c',
+        accentColor: '#d12c20',
+      },
+      'spec-table': {
+        name: 'Tabel Spesifikasi Swiss',
+        width: 360,
+        height: 330,
+        title: 'ARCHIVE SPEC',
+        subtitle: 'EDITION 2026',
+        dateText: 'REV. 20',
+        bgColor: '#f2f0ea',
+        textColor: '#18191c',
+        accentColor: '#1b498c',
+      },
     };
 
     const s = specs[variant];
@@ -1425,7 +1660,10 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       highlighter: { name: 'Label Street Strip', content: 'OUTSIDE · 16:40', fontFamily: theme.monoFont, fontSize: 26, color: '#ffffff', bgColor: 'rgba(18,20,26,0.88)', width: 420, height: 64 },
       'outlined-bubble': { name: 'Judul Street Display', content: 'ONE DAY FUN', fontFamily: '"Plus Jakarta Sans", sans-serif', fontSize: 86, color: '#ffffff', strokeColor: '#111318', width: 640, height: 130 },
       'curved-arch': { name: 'Teks Lengkung Arch', content: 'UNTIL WE MEET AGAIN IN ANOTHER PLACE', fontFamily: '"Shantell Sans", cursive', fontSize: 34, color: '#fde047', width: 760, height: 220, curveStrength: 78 },
-      'hollow-chalk': { name: 'Huruf Kapur Hollow', content: 'GET BUSY LIVING', fontFamily: '"Plus Jakarta Sans", sans-serif', fontSize: 74, color: '#ffffff', width: 720, height: 120 },
+      'hollow-chalk': { name: 'Huruf Kapur Hollow', content: 'GET BUSY LIVING', fontFamily: '"Syne", sans-serif', fontSize: 74, color: '#ffffff', width: 720, height: 120 },
+      'vertical-margin': { name: 'Teks Margin Vertikal', content: 'ISSUE 20 · ARCHIVE', fontFamily: theme.monoFont, fontSize: 20, color: '#1e3a6d', width: 62, height: 520 },
+      'editorial-numeral': { name: 'Angka Editorial Raksasa', content: '01', fontFamily: theme.headlineFont, fontSize: 132, color: '#a68754', strokeColor: '#a68754', width: 210, height: 155 },
+      'editorial-pullquote': { name: 'Pull-Quote Editorial', content: 'Restraint gives every frame the silence it needs to speak.', fontFamily: theme.bodyFont, fontSize: 26, color: '#221f1b', strokeColor: '#a68754', width: 640, height: 155 },
     };
 
     const p = presets[variant];
@@ -1469,7 +1707,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     const theme = THEME_DEFINITIONS[state.project.themeId];
     const sx = state.activeSlideIndex * SLIDE_WIDTH;
     const h = getSlideHeight(state.project.aspectRatio);
-    const id = `stk-${Date.now()}`;
+    const id = `user-stk-${Date.now()}`;
     const maxZ = Math.max(...state.project.elements.map((e) => e.zIndex), 64) + 1;
     const isTape = variant === 'washi-tape';
     const isChecker = variant === 'checker-strip';
@@ -1602,54 +1840,94 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   },
 
   uploadUserFiles: async (files) => {
-    const fileArr = Array.from(files).filter((f) => f.type.startsWith('image/'));
-    if (fileArr.length === 0) return 0;
+    const allFiles = Array.from(files);
+    const fileArr = allFiles.filter((f) => isSupportedImageFile(f));
+    if (fileArr.length === 0) {
+      if (allFiles.length > 0) {
+        get().notify('Tidak ada file gambar yang valid ditemukan dalam pilihan tersebut.', 'error');
+      }
+      return 0;
+    }
+
+    const total = fileArr.length;
+    set({
+      uploadProgress: {
+        active: true,
+        current: 0,
+        total,
+        label: `Memproses 0/${total} foto...`,
+      },
+    });
 
     const newEntries: Record<string, MediaAsset> = {};
     const addedIds: string[] = [];
     let added = 0;
     let exifFixedCount = 0;
+    let convertedCount = 0;
+    let failedCount = 0;
 
-    for (const file of fileArr) {
-      try {
-        // Layer 1: Automatically bake EXIF Orientation (2..8) into upright pixels on upload!
-        const { blob: normalizedBlob, wasExifFixed } = await normalizeExifOrientationIfNeeded(file);
-        if (wasExifFixed) exifFixedCount++;
+    try {
+      for (let i = 0; i < fileArr.length; i++) {
+        const file = fileArr[i];
+        set({
+          uploadProgress: {
+            active: true,
+            current: i + 1,
+            total,
+            label: `Memuat ${i + 1}/${total} · ${file.name}`,
+          },
+        });
+        try {
+          const { blob: readyBlob, wasExifFixed, wasConvertedFormat } = await decodeUniversalImageFile(file);
+          if (wasExifFixed) exifFixedCount++;
+          if (wasConvertedFormat) convertedCount++;
 
-        const url = URL.createObjectURL(normalizedBlob);
-        const { width, height, color } = await analyzeImageFromUrl(url);
-        const id = `user-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-        const asset: MediaAsset = {
-          id,
-          name: file.name,
-          url,
-          width,
-          height,
-          aspectRatio: width / Math.max(1, height),
-          lastModified: file.lastModified || Date.now(),
-          dominantHue: color.hue,
-          dominantSat: color.sat,
-          dominantLight: color.light,
-          dominantHex: color.hex,
-          isDemo: false,
-          isCutout: false,
-        };
-        mediaBlobRegistry.set(id, normalizedBlob);
-        await saveMediaRecord(asset, normalizedBlob);
-        newEntries[id] = asset;
-        addedIds.push(id);
-        added++;
-      } catch {
-        // Skip unreadable image file without blocking remaining batch
+          const url = URL.createObjectURL(readyBlob);
+          const { width, height, color } = await analyzeImageFromUrl(url);
+          const id = `user-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+          const asset: MediaAsset = {
+            id,
+            name: file.name,
+            url,
+            width,
+            height,
+            aspectRatio: width / Math.max(1, height),
+            lastModified: file.lastModified || Date.now(),
+            dominantHue: color.hue,
+            dominantSat: color.sat,
+            dominantLight: color.light,
+            dominantHex: color.hex,
+            isDemo: false,
+            isCutout: false,
+          };
+          mediaBlobRegistry.set(id, readyBlob);
+          await saveMediaRecord(asset, readyBlob);
+          newEntries[id] = asset;
+          addedIds.push(id);
+          added++;
+
+          // Commit incrementally every 4 photos during huge HEIC batches so user sees live thumbnails arrive immediately!
+          if (added % 4 === 0) {
+            const snapshot = { ...newEntries };
+            set((s) => ({ mediaMap: { ...s.mediaMap, ...snapshot } }));
+          }
+        } catch {
+          failedCount++;
+        }
       }
+    } finally {
+      set({ uploadProgress: null });
     }
 
     if (added > 0) {
       set((s) => ({ mediaMap: { ...s.mediaMap, ...newEntries } }));
-      const exifSuffix = exifFixedCount > 0 ? ` (${exifFixedCount} foto EXIF otomatis diluruskan)` : '';
-      get().notify(`${added} foto ditambahkan ke Photo Bin${exifSuffix}`, 'success');
+      const notes: string[] = [];
+      if (convertedCount > 0) notes.push(`${convertedCount} HEIC/TIFF dikonversi`);
+      if (exifFixedCount > 0) notes.push(`${exifFixedCount} EXIF diluruskan`);
+      if (failedCount > 0) notes.push(`${failedCount} gagal dibaca`);
+      const suffix = notes.length > 0 ? ` (${notes.join(', ')})` : '';
+      get().notify(`${added} foto ditambahkan ke Photo Bin${suffix}`, 'success');
 
-      // Layer 2: Background non-blocking Local Visual Orientation Scan for EXIF-less sideways photos!
       void get()
         .runLocalOrientationScan(addedIds)
         .then((flagged) => {
@@ -1660,42 +1938,74 @@ export const useStudioStore = create<StudioState>((set, get) => ({
             );
           }
         });
+    } else if (failedCount > 0) {
+      get().notify(`Gagal membaca ${failedCount} file gambar. Pastikan file tidak rusak.`, 'error');
     }
     return added;
   },
 
   removeUserMedia: async (mediaId) => {
+    await get().removeUserMediaBatch([mediaId]);
+  },
+
+  removeUserMediaBatch: async (mediaIds) => {
     const state = get();
-    const asset = state.mediaMap[mediaId];
-    if (!asset || asset.isDemo) return;
-    URL.revokeObjectURL(asset.url);
-    mediaBlobRegistry.delete(mediaId);
-    await deleteMediaRecord(mediaId).catch(() => {});
+    const idSet = new Set(
+      mediaIds.filter((id) => {
+        const asset = state.mediaMap[id];
+        return Boolean(asset && !asset.isDemo);
+      })
+    );
+    if (idSet.size === 0) return 0;
 
+    state.pushHistory();
     const nextMap = { ...state.mediaMap };
-    delete nextMap[mediaId];
     const nextSugs = { ...state.orientationSuggestions };
-    delete nextSugs[mediaId];
 
-    // Clear references in project
+    for (const id of idSet) {
+      const asset = nextMap[id];
+      if (asset?.url) {
+        try {
+          URL.revokeObjectURL(asset.url);
+        } catch {
+          // Ignore non-blob URLs in test environments
+        }
+      }
+      mediaBlobRegistry.delete(id);
+      delete nextMap[id];
+      delete nextSugs[id];
+      await deleteMediaRecord(id).catch(() => {});
+    }
+
     const updated: CarouselProject = {
       ...state.project,
       updatedAt: Date.now(),
       elements: state.project.elements.map((el) => {
-        if (el.kind === 'background' && el.slot?.mediaId === mediaId) {
+        if (el.kind === 'background' && el.slot?.mediaId && idSet.has(el.slot.mediaId)) {
           return { ...el, slot: { ...el.slot, mediaId: null } };
         }
         if (el.kind === 'photoFrame') {
-          return { ...el, slots: el.slots.map((s) => (s.mediaId === mediaId ? { ...s, mediaId: null } : s)) };
+          return {
+            ...el,
+            slots: el.slots.map((s) => (s.mediaId && idSet.has(s.mediaId) ? { ...s, mediaId: null } : s)),
+          };
         }
-        if (el.kind === 'cutout' && el.mediaId === mediaId) {
+        if (el.kind === 'cutout' && el.mediaId && idSet.has(el.mediaId)) {
           return { ...el, mediaId: null };
         }
         return el;
       }),
     };
-    set({ mediaMap: nextMap, orientationSuggestions: nextSugs, project: updated });
+
+    set((s) => ({
+      mediaMap: nextMap,
+      orientationSuggestions: nextSugs,
+      selectedMediaIds: s.selectedMediaIds.filter((id) => !idSet.has(id)),
+      project: updated,
+    }));
     scheduleAutoSave(updated);
+    get().notify(`${idSet.size} foto dihapus dari Photo Bin`, 'info');
+    return idSet.size;
   },
 
   smartAutoFill: (mode, options) => {
@@ -1707,12 +2017,17 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     }
     state.pushHistory();
     const nextProject = cloneProject(state.project);
-    const includeBg = options?.includeBackgrounds ?? !state.keepScenicBackgrounds;
+    const themeDef = THEME_DEFINITIONS[nextProject.themeId];
+    const includeBg = options?.includeBackgrounds ?? (!themeDef.usesTactileCanvas && !state.keepScenicBackgrounds);
     const assignments = computeSmartAssignments(nextProject.elements, userPhotos, mode, {
       includeBackgrounds: includeBg,
       onlyEmpty: options?.onlyEmpty ?? false,
     });
     const filled = applyAssignmentsToProject(nextProject, assignments);
+    // Automatically adapt single frames & apply creative Editorial-Mat on any extreme-ratio outlier so no photo suffers harsh crop!
+    fitSingleFramesInProject(nextProject, state.mediaMap);
+    const matted = applySmartEditorialMatFallback(nextProject, state.mediaMap);
+
     nextProject.updatedAt = Date.now();
     set({ project: nextProject });
     scheduleAutoSave(nextProject);
@@ -1724,8 +2039,9 @@ export const useStudioStore = create<StudioState>((set, get) => ({
           : mode === 'ratio-fit'
             ? 'Pas Rasio Foto'
             : 'Acak Cerdas';
-    const bgNote = !includeBg ? ' (BG pemandangan tetap terjaga)' : '';
-    state.notify(`${filled} slot foto terisi otomatis (${modeLabel})${bgNote}!`, 'success');
+    const matNote = matted > 0 ? ` · ${matted} portrait fokus wajah` : '';
+    const bgNote = !includeBg ? ' (BG terjaga)' : '';
+    state.notify(`${filled} slot terisi otomatis (${modeLabel})${matNote}${bgNote}!`, 'success');
   },
 
   clearAllPhotoSlots: () => {
@@ -1852,7 +2168,53 @@ const AUTO_FIT_SINGLE_VARIANTS = new Set<PhotoFrameVariant>([
   'plain-rounded',
   'postage-stamp',
   'postcard',
+  'museum-mat',
+  'folio-plate',
+  'specimen-mount',
+  'pressed-frame',
+  'wax-seal-card',
+  'riso-duotone-frame',
+  'obi-strip-card',
+  'blueprint-frame',
+  'swiss-module',
+  'index-folio',
 ]);
+
+/**
+ * 100% Cohesive Full-Bleed Smart Framing (Zero Auto-Shrink!):
+ * Paired with Orientation-Pure Frame Clustering + Pinterest Asymmetric Bento + Auto-Flip Split Cards,
+ * every slot renders clean edge-to-edge Full-Bleed (`cover`) by default with ZERO lone shrunken mini-boxes.
+ * Automatically applies Upper-Third Portrait Focus (`panY = 0.42` -> object-position 29% from top)
+ * whenever a portrait photo sits in a shorter/wider slot so heads & faces are never chopped off!
+ * (Manual Paper Mount / Fit Utuh remains available anytime per-slot in RightInspector.)
+ */
+function applySmartEditorialMatFallback(
+  project: CarouselProject,
+  mediaMap: Record<string, MediaAsset>
+): number {
+  let upperThirdCount = 0;
+  for (const el of project.elements) {
+    if (el.kind !== 'photoFrame') continue;
+    el.slots.forEach((slot, idx) => {
+      if (!slot.mediaId) return;
+      const asset = mediaMap[slot.mediaId];
+      if (!asset || !asset.width || !asset.height) return;
+      const photoRatio = Math.max(0.25, asset.aspectRatio || asset.width / asset.height);
+      const slotRatio = estimateSlotAspectRatio(el, idx, mediaMap);
+
+      slot.fitMode = 'cover';
+      slot.panX = 0;
+      slot.zoom = 1;
+      if (photoRatio < 0.88 && slotRatio > photoRatio * 1.12) {
+        slot.panY = 0.42;
+        upperThirdCount++;
+      } else {
+        slot.panY = 0;
+      }
+    });
+  }
+  return upperThirdCount;
+}
 
 /**
  * Resizes single-slot photo frames so each frame's inner window matches its assigned photo's
@@ -1898,18 +2260,32 @@ function fitSingleFramesInProject(
       const outerRatio = Math.max(0.62, Math.min(1.55, photoRatio * (0.78 / 0.836)));
       baseW = Math.max(220, Math.min(540, Math.sqrt(oldArea * outerRatio)));
       baseH = Math.max(220, Math.min(560, oldArea / baseW));
-    } else if (el.variant === 'postcard') {
-      const outerRatio = Math.max(1.25, Math.min(1.92, photoRatio * (0.88 / 0.56)));
-      baseW = Math.max(440, Math.min(720, Math.sqrt(oldArea * outerRatio)));
-      baseH = Math.max(280, Math.min(520, oldArea / baseW));
+    } else if (el.variant === 'postcard' || el.variant === 'wax-seal-card') {
+      // Split-Card Composition Guard: horizontal split for landscape photos, balanced Vertical Bookplate (>=360px wide!) for portraits
+      if (photoRatio >= 1.05) {
+        const outerRatio = Math.max(1.28, Math.min(1.72, photoRatio * (0.88 / 0.56)));
+        baseW = Math.max(460, Math.min(680, Math.sqrt(oldArea * outerRatio)));
+        baseH = Math.max(300, Math.min(480, oldArea / baseW));
+      } else {
+        const outerRatio = Math.max(0.74, Math.min(0.96, photoRatio * (0.63 / 0.88) + 0.25));
+        baseW = Math.max(365, Math.min(520, Math.sqrt(oldArea * outerRatio)));
+        baseH = Math.max(410, Math.min(560, oldArea / baseW));
+      }
     } else {
-      // torn-photo / plain-rounded
+      // torn-photo / plain-rounded / museum-mat / specimen-mount / pressed-frame / etc.
       const pad = 16;
       const innerArea = Math.max(25000, (el.width - pad) * (el.height - pad));
       const iw = Math.sqrt(innerArea * photoRatio);
       const ih = innerArea / iw;
-      baseW = Math.max(220, Math.min(600, iw + pad));
-      baseH = Math.max(220, Math.min(620, ih + pad));
+      baseW = Math.max(230, Math.min(600, iw + pad));
+      baseH = Math.max(260, Math.min(620, ih + pad));
+    }
+
+    // Smart Composition Guard: cap global auto-morph drift to ±28% from template blueprint
+    // so NO frame ever turns into a skinny tower or breaks slide balance!
+    if (!targetElementId) {
+      baseW = Math.max(el.width * 0.76, Math.min(el.width * 1.28, baseW));
+      baseH = Math.max(el.height * 0.76, Math.min(el.height * 1.28, baseH));
     }
 
     // Measure current max overlap with sibling photoFrames so auto-fit never introduces new collisions
