@@ -15,12 +15,13 @@ import {
   Plus,
   RotateCcw,
   RotateCw,
+  SlidersHorizontal,
   Undo2,
   X,
 } from 'lucide-react';
 import { useStudioStore } from '../../store/useStudioStore';
 import { BrushStyle, SceneElement, SLIDE_WIDTH } from '../../types/scene';
-import { countForegroundPhotoSlots, countPhotoSlots } from '../../templates/blueprintEngine';
+import { countForegroundPhotoSlots, countPhotoSlots, getSlotTargetBounds } from '../../templates/blueprintEngine';
 import { isElementVisibleAtOrnamentLevel } from '../../templates/ornamentEngine';
 import { getCrumpledPaperDataUrl, getFilmGrainDataUrl } from '../../utils/filters';
 import { crossesSlideSeam, getSlideHeight, getTotalWidth } from '../../utils/geometry';
@@ -138,6 +139,7 @@ export const SeamlessCanvas: React.FC = () => {
   const assignMediaToSlot = useStudioStore((s) => s.assignMediaToSlot);
   const swapPhotoSlots = useStudioStore((s) => s.swapPhotoSlots);
   const autoFitFramesToPhotos = useStudioStore((s) => s.autoFitFramesToPhotos);
+  const setCustomSlotTarget = useStudioStore((s) => s.setCustomSlotTarget);
   const notify = useStudioStore((s) => s.notify);
   const setZoom = useStudioStore((s) => s.setZoom);
   const setActiveSlideIndex = useStudioStore((s) => s.setActiveSlideIndex);
@@ -165,6 +167,9 @@ export const SeamlessCanvas: React.FC = () => {
   const [viewportMetrics, setViewportMetrics] = useState({ scrollLeft: 0, clientWidth: 1400 });
   const [overlapStackIds, setOverlapStackIds] = useState<string[]>([]);
   const [showLayerMenu, setShowLayerMenu] = useState(false);
+  const [showSlotPopover, setShowSlotPopover] = useState(false);
+  const [slotDraftValue, setSlotDraftValue] = useState<string>('');
+  const slotPopoverRef = useRef<HTMLDivElement>(null);
   const historyRecordedRef = useRef(false);
 
   const slideH = getSlideHeight(project.aspectRatio);
@@ -184,6 +189,38 @@ export const SeamlessCanvas: React.FC = () => {
 
   const totalPhotoSlots = useMemo(() => countPhotoSlots(project.elements), [project.elements]);
   const fgPhotoSlots = useMemo(() => countForegroundPhotoSlots(project.elements), [project.elements]);
+  const userPhotoCount = useMemo(
+    () => Object.values(mediaMap).filter((m) => !m.isDemo && !m.isCutout).length,
+    [mediaMap]
+  );
+  const slotBounds = useMemo(() => getSlotTargetBounds(project.slideCount), [project.slideCount]);
+
+  useEffect(() => {
+    if (!showSlotPopover) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (slotPopoverRef.current && !slotPopoverRef.current.contains(e.target as Node)) {
+        setShowSlotPopover(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowSlotPopover(false);
+    };
+    window.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [showSlotPopover]);
+
+  const applySlotTargetDraft = (rawValue?: number) => {
+    const parsed = rawValue !== undefined ? rawValue : parseInt(slotDraftValue, 10);
+    if (!Number.isFinite(parsed)) return;
+    const clamped = Math.max(slotBounds.min, Math.min(slotBounds.max, Math.round(parsed)));
+    setSlotDraftValue(String(clamped));
+    setCustomSlotTarget(clamped);
+    setShowSlotPopover(false);
+  };
   const filledFgSlots = useMemo(() => {
     let filled = 0;
     for (const el of project.elements) {
@@ -1670,16 +1707,171 @@ export const SeamlessCanvas: React.FC = () => {
           ))}
         </div>
 
-        {/* Live Photo Counter + Zoom Controls */}
+        {/* Live Photo Counter (Interactive Precision Manual Slot Target) + Zoom Controls */}
         <div className="flex items-center gap-3 shrink-0 text-xs">
-          <div
-            className="px-2.5 py-1 rounded-md bg-zinc-800/90 border border-zinc-700/70 text-zinc-300 font-medium"
-            title={`Total termasuk ${totalPhotoSlots - fgPhotoSlots} background panorama: ${totalPhotoSlots} slot`}
-          >
-            Slot Frame:{' '}
-            <span className="text-amber-300 font-bold">
-              {filledFgSlots}/{fgPhotoSlots}
-            </span>
+          <div ref={slotPopoverRef} className="relative">
+            <button
+              type="button"
+              onClick={() => {
+                if (!showSlotPopover) {
+                  setSlotDraftValue(String(project.customSlotTarget ?? fgPhotoSlots));
+                }
+                setShowSlotPopover((prev) => !prev);
+              }}
+              className={`group flex items-center gap-1.5 px-2.5 py-1 rounded-md border font-medium transition cursor-pointer ${
+                showSlotPopover
+                  ? 'bg-zinc-800 border-amber-400/80 text-zinc-100 shadow-sm'
+                  : project.customSlotTarget !== undefined
+                    ? 'bg-zinc-800/95 border-sky-400/55 hover:border-sky-400 text-zinc-200'
+                    : 'bg-zinc-800/90 border-zinc-700/70 hover:border-amber-400/60 text-zinc-300'
+              }`}
+              title={`Klik untuk atur target jumlah Slot Frame secara manual (Total termasuk ${totalPhotoSlots - fgPhotoSlots} background: ${totalPhotoSlots} slot)`}
+            >
+              {project.customSlotTarget !== undefined && (
+                <span className="w-1.5 h-1.5 rounded-full bg-sky-400 shrink-0" title="Target slot manual aktif" />
+              )}
+              <span>Slot Frame:</span>
+              <span className="text-amber-300 font-bold tabular-nums">
+                {filledFgSlots}/{fgPhotoSlots}
+              </span>
+              <SlidersHorizontal className="w-3 h-3 text-zinc-400 group-hover:text-amber-300 transition ml-0.5" />
+            </button>
+
+            {showSlotPopover && (
+              <div className="absolute bottom-[calc(100%+10px)] right-0 z-[980] w-[282px] rounded-xl bg-[#111318]/96 backdrop-blur-md border border-zinc-700/85 shadow-[0_20px_50px_rgba(0,0,0,0.68)] p-3.5 text-zinc-200 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="text-[11.5px] font-bold text-zinc-100 tracking-tight">Target Slot Frame</span>
+                    <span
+                      className={`px-1.5 py-0.5 rounded text-[9.5px] font-bold uppercase tracking-wider ${
+                        project.customSlotTarget !== undefined
+                          ? 'bg-sky-500/20 text-sky-300 border border-sky-400/35'
+                          : 'bg-zinc-800 text-zinc-400 border border-zinc-700/80'
+                      }`}
+                    >
+                      {project.customSlotTarget !== undefined ? 'Manual' : 'Auto'}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowSlotPopover(false)}
+                    className="p-1 rounded-md text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 transition"
+                    aria-label="Tutup pengaturan slot"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                {/* Precision Numeric Stepper */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const cur = parseInt(slotDraftValue, 10) || fgPhotoSlots;
+                        setSlotDraftValue(String(Math.max(slotBounds.min, cur - 5)));
+                      }}
+                      className="w-8 h-8 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700/80 text-zinc-200 flex items-center justify-center transition shrink-0"
+                      title="Kurangi 5 slot"
+                    >
+                      <Minus className="w-3.5 h-3.5" />
+                    </button>
+                    <input
+                      type="number"
+                      min={slotBounds.min}
+                      max={slotBounds.max}
+                      value={slotDraftValue}
+                      onChange={(e) => setSlotDraftValue(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          applySlotTargetDraft();
+                        }
+                      }}
+                      aria-label="Jumlah target slot frame manual"
+                      className="flex-1 min-w-0 h-8 px-2.5 rounded-lg bg-zinc-950 border border-zinc-700 focus:border-amber-400 focus:outline-none text-center text-sm font-mono font-bold text-amber-300 tabular-nums"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const cur = parseInt(slotDraftValue, 10) || fgPhotoSlots;
+                        setSlotDraftValue(String(Math.min(slotBounds.max, cur + 5)));
+                      }}
+                      className="w-8 h-8 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700/80 text-zinc-200 flex items-center justify-center transition shrink-0"
+                      title="Tambah 5 slot"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+
+                  <div className="flex items-center justify-between text-[10px] text-zinc-400 font-mono px-0.5">
+                    <span>
+                      ≈ {((parseInt(slotDraftValue, 10) || fgPhotoSlots) / Math.max(1, project.slideCount)).toFixed(1)} foto/slide
+                    </span>
+                    <span>
+                      Rentang {slotBounds.min}–{slotBounds.max}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Quick Curated Presets */}
+                <div className="space-y-1.5">
+                  <div className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">Preset Cepat</div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {userPhotoCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => applySlotTargetDraft(userPhotoCount)}
+                        className="px-2 py-1 rounded-md bg-amber-400/15 hover:bg-amber-400/25 border border-amber-400/45 text-amber-200 text-[10.5px] font-bold transition"
+                      >
+                        Pas Fotoku ({userPhotoCount})
+                      </button>
+                    )}
+                    {[40, 80, 120, 160, 200]
+                      .filter((v) => v >= slotBounds.min && v <= slotBounds.max)
+                      .map((presetVal) => {
+                        const isCurrent = fgPhotoSlots === presetVal;
+                        return (
+                          <button
+                            key={presetVal}
+                            type="button"
+                            onClick={() => applySlotTargetDraft(presetVal)}
+                            className={`px-2 py-1 rounded-md text-[10.5px] font-mono font-semibold border transition ${
+                              isCurrent
+                                ? 'bg-sky-500/20 border-sky-400/60 text-sky-200'
+                                : 'bg-zinc-900 hover:bg-zinc-800 border-zinc-700/80 text-zinc-300'
+                            }`}
+                          >
+                            {presetVal}
+                          </button>
+                        );
+                      })}
+                  </div>
+                </div>
+
+                {/* Actions */}
+                <div className="flex items-center gap-2 pt-1 border-t border-zinc-800/90">
+                  <button
+                    type="button"
+                    disabled={project.customSlotTarget === undefined}
+                    onClick={() => {
+                      setCustomSlotTarget(null);
+                      setShowSlotPopover(false);
+                    }}
+                    className="px-2.5 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 disabled:opacity-40 border border-zinc-700/80 text-zinc-300 text-[11px] font-semibold transition"
+                  >
+                    Reset Auto
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => applySlotTargetDraft()}
+                    className="flex-1 py-1.5 px-3 rounded-lg bg-amber-400 hover:bg-amber-300 text-zinc-950 text-[11px] font-extrabold transition shadow-sm"
+                  >
+                    Terapkan ({Math.max(slotBounds.min, Math.min(slotBounds.max, parseInt(slotDraftValue, 10) || fgPhotoSlots))})
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="flex items-center gap-1 bg-zinc-800/90 border border-zinc-700/70 rounded-lg p-0.5">

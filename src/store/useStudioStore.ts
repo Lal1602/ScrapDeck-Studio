@@ -31,6 +31,7 @@ import {
   countForegroundPhotoSlots,
   createExtraPhotoFramesForOverflow,
   generateThemeProject,
+  getSlotTargetBounds,
   SCENIC_BG_PRESETS,
   ScenicBgPresetId,
 } from '../templates/blueprintEngine';
@@ -132,6 +133,7 @@ export interface StudioState {
   setSlideCount: (count: number) => void;
   setAspectRatio: (ratio: AspectRatio) => void;
   setDensity: (density: DensityMode) => void;
+  setCustomSlotTarget: (target: number | null) => void;
   setOrnamentLevel: (level: OrnamentLevel) => void;
   setGlobalFilter: (filter: FilmFilter) => void;
   setAllBackgroundBlendMode: (mode: 'hybrid' | BackgroundBlendMode) => void;
@@ -348,6 +350,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     const hasUser = preserveUserPhotos && userPhotos.length > 0;
     const targetDef = THEME_DEFINITIONS[themeId];
     const useScenic = !targetDef.usesTactileCanvas && state.keepScenicBackgrounds;
+    const stickyTarget = state.project.customSlotTarget;
     const nextProject = generateThemeProject(
       themeId,
       state.project.slideCount,
@@ -359,6 +362,8 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         scenicPreset: useScenic ? state.activeScenicPreset : undefined,
         ornamentLevel: state.project.ornamentLevel ?? 'rich',
         quoteMood: state.project.quoteMood ?? targetDef.defaultQuoteMood,
+        targetForegroundSlots: stickyTarget,
+        customSlotTarget: stickyTarget,
       }
     );
 
@@ -366,6 +371,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       const assignments = computeSmartAssignments(nextProject.elements, userPhotos, 'ratio-fit', {
         includeBackgrounds: !targetDef.usesTactileCanvas && !state.keepScenicBackgrounds,
         onlyEmpty: false,
+        allowRepeat: stickyTarget === undefined,
       });
       applyAssignmentsToProject(nextProject, assignments);
       fitSingleFramesInProject(nextProject, state.mediaMap);
@@ -374,7 +380,8 @@ export const useStudioStore = create<StudioState>((set, get) => ({
 
     set({ project: nextProject, selectedId: null, swapSource: null, cropTarget: null });
     scheduleAutoSave(nextProject);
-    state.notify(`Tema diganti ke ${targetDef.name}`, 'success');
+    const slotNote = stickyTarget !== undefined ? ` (${countForegroundPhotoSlots(nextProject.elements)} slot manual dipertahankan)` : '';
+    state.notify(`Tema diganti ke ${targetDef.name}${slotNote}`, 'success');
   },
 
   setSlideCount: (count) => {
@@ -386,6 +393,11 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     const hasUser = userPhotos.length > 0;
     const themeDef = THEME_DEFINITIONS[state.project.themeId];
     const preserveBackdrop = themeDef.usesTactileCanvas || state.keepScenicBackgrounds;
+    const bounds = getSlotTargetBounds(safe);
+    const stickyTarget =
+      state.project.customSlotTarget !== undefined
+        ? Math.max(bounds.min, Math.min(bounds.max, state.project.customSlotTarget))
+        : undefined;
     const nextProject = generateThemeProject(
       state.project.themeId,
       safe,
@@ -397,14 +409,18 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         scenicPreset: !themeDef.usesTactileCanvas && state.keepScenicBackgrounds ? state.activeScenicPreset : undefined,
         ornamentLevel: state.project.ornamentLevel ?? 'rich',
         quoteMood: state.project.quoteMood,
+        targetForegroundSlots: stickyTarget,
+        customSlotTarget: stickyTarget,
       }
     );
     if (hasUser) {
       const assignments = computeSmartAssignments(nextProject.elements, userPhotos, 'ratio-fit', {
         includeBackgrounds: !preserveBackdrop,
         onlyEmpty: false,
+        allowRepeat: stickyTarget === undefined,
       });
       applyAssignmentsToProject(nextProject, assignments);
+      fitSingleFramesInProject(nextProject, state.mediaMap);
       applySmartEditorialMatFallback(nextProject, state.mediaMap);
     }
     set({
@@ -443,7 +459,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
 
   setDensity: (density) => {
     const state = get();
-    if (density === state.project.density) return;
+    if (density === state.project.density && state.project.customSlotTarget === undefined) return;
     state.pushHistory();
     const userPhotos = Object.values(state.mediaMap).filter((m) => !m.isDemo && !m.isCutout);
     const hasUser = userPhotos.length > 0;
@@ -460,6 +476,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         scenicPreset: !themeDef.usesTactileCanvas && state.keepScenicBackgrounds ? state.activeScenicPreset : undefined,
         ornamentLevel: state.project.ornamentLevel ?? 'rich',
         quoteMood: state.project.quoteMood,
+        customSlotTarget: undefined,
       }
     );
     if (hasUser) {
@@ -468,13 +485,96 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         onlyEmpty: false,
       });
       applyAssignmentsToProject(nextProject, assignments);
+      fitSingleFramesInProject(nextProject, state.mediaMap);
       applySmartEditorialMatFallback(nextProject, state.mediaMap);
     }
     set({ project: nextProject, selectedId: null });
     scheduleAutoSave(nextProject);
     const fgSlots = countForegroundPhotoSlots(nextProject.elements);
     const label = density === 'light' ? 'Ringan' : density === 'balanced' ? 'Seimbang' : 'Maksimalis';
-    state.notify(`Mode kepadatan: ${label} (${fgSlots} slot foto depan)`, 'info');
+    state.notify(`Mode kepadatan: ${label} (${fgSlots} slot foto depan · Auto)`, 'info');
+  },
+
+  setCustomSlotTarget: (target) => {
+    const state = get();
+    const prevProject = state.project;
+    const bounds = getSlotTargetBounds(prevProject.slideCount);
+    const safeTarget = target === null ? undefined : Math.max(bounds.min, Math.min(bounds.max, Math.round(target)));
+
+    state.pushHistory();
+    const userPhotos = Object.values(state.mediaMap).filter((m) => !m.isDemo && !m.isCutout);
+    const hasUser = userPhotos.length > 0;
+    const themeDef = THEME_DEFINITIONS[prevProject.themeId];
+    const useScenic = !themeDef.usesTactileCanvas && state.keepScenicBackgrounds;
+
+    // Preserve user-authored drawings, manual stickers, and transparent AI PNG cutouts
+    const preservedCustom = prevProject.elements.filter(
+      (el) =>
+        el.kind === 'drawing' ||
+        el.id.startsWith('user-stk-') ||
+        (el.kind === 'cutout' &&
+          el.mediaId &&
+          (el.shapeMask === 'free' || Boolean(state.mediaMap[el.mediaId]?.isCutout)))
+    );
+
+    const nextProject = generateThemeProject(
+      prevProject.themeId,
+      prevProject.slideCount,
+      prevProject.aspectRatio,
+      prevProject.density,
+      {
+        fillWithDemo: !hasUser,
+        fillBackgroundsWithDemo: !hasUser || useScenic,
+        scenicPreset: useScenic ? state.activeScenicPreset : undefined,
+        ornamentLevel: prevProject.ornamentLevel ?? 'rich',
+        quoteMood: prevProject.quoteMood ?? themeDef.defaultQuoteMood,
+        projectName: prevProject.name,
+        targetForegroundSlots: safeTarget,
+        customSlotTarget: safeTarget,
+      }
+    );
+    nextProject.globalFilter = prevProject.globalFilter;
+    nextProject.paperGrainOpacity = prevProject.paperGrainOpacity;
+    nextProject.crumpledPaperOpacity = prevProject.crumpledPaperOpacity;
+    if (preservedCustom.length > 0) {
+      nextProject.elements.push(...(JSON.parse(JSON.stringify(preservedCustom)) as SceneElement[]));
+    }
+
+    if (useScenic) {
+      const preset = SCENIC_BG_PRESETS[state.activeScenicPreset] ?? SCENIC_BG_PRESETS['alpine-snow'];
+      const sortedBgs = nextProject.elements.filter((el) => el.kind === 'background').sort((a, b) => a.x - b.x);
+      sortedBgs.forEach((bg, idx) => {
+        if (bg.kind === 'background' && bg.slot && (!bg.slot.mediaId || !bg.slot.mediaId.startsWith('demo-'))) {
+          bg.slot.mediaId = preset.mediaIds[idx % preset.mediaIds.length];
+        }
+      });
+    }
+
+    let filled = 0;
+    if (hasUser) {
+      const assignments = computeSmartAssignments(nextProject.elements, userPhotos, 'ratio-fit', {
+        includeBackgrounds: !themeDef.usesTactileCanvas && !state.keepScenicBackgrounds,
+        onlyEmpty: false,
+        allowRepeat: safeTarget === undefined,
+      });
+      filled = applyAssignmentsToProject(nextProject, assignments);
+      fitSingleFramesInProject(nextProject, state.mediaMap);
+      applySmartEditorialMatFallback(nextProject, state.mediaMap);
+    }
+
+    nextProject.updatedAt = Date.now();
+    set({ project: nextProject, selectedId: null, swapSource: null, cropTarget: null });
+    scheduleAutoSave(nextProject);
+    const finalFg = countForegroundPhotoSlots(nextProject.elements);
+    if (safeTarget === undefined) {
+      state.notify(`Target Slot Frame direset ke Auto (${finalFg} slot bawaan tema)`, 'info');
+    } else if (hasUser) {
+      const emptyLeft = Math.max(0, finalFg - filled);
+      const extraNote = emptyLeft > 0 ? ` · ${emptyLeft} slot kosong siap drag-drop` : '';
+      state.notify(`Slot Frame dikalibrasi tepat ke ${finalFg} slot (${filled}/${finalFg} terisi${extraNote})`, 'success');
+    } else {
+      state.notify(`Slot Frame dikalibrasi tepat ke ${finalFg} slot di seluruh ${nextProject.slideCount} slide!`, 'success');
+    }
   },
 
   setKeepScenicBackgrounds: (keep) => {
@@ -547,8 +647,13 @@ export const useStudioStore = create<StudioState>((set, get) => ({
 
     const prevDef = THEME_DEFINITIONS[prevProject.themeId];
     const useScenic = !prevDef.usesTactileCanvas && keepBg;
-    const nextDensity: DensityMode = userPhotos.length > 105 ? 'maximalist' : prevProject.density;
-    // Rebuild cleanly with V7 anti-overlap packing tuned to the exact photo count so no photo covers another
+    // Sticky Manual Target: if user manually set Slot Frame count, strictly honor it! Otherwise fit to userPhotos.length.
+    const manualTarget = prevProject.customSlotTarget;
+    const effectiveTarget = manualTarget !== undefined ? manualTarget : userPhotos.length;
+    const nextDensity: DensityMode =
+      manualTarget !== undefined ? prevProject.density : userPhotos.length > 105 ? 'maximalist' : prevProject.density;
+
+    // Rebuild cleanly with exact 2-way calibration tuned to effectiveTarget so no photo covers another
     const working = generateThemeProject(
       prevProject.themeId,
       prevProject.slideCount,
@@ -561,7 +666,8 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         ornamentLevel: prevProject.ornamentLevel ?? 'rich',
         quoteMood: prevProject.quoteMood ?? prevDef.defaultQuoteMood,
         projectName: prevProject.name,
-        targetForegroundSlots: userPhotos.length,
+        targetForegroundSlots: effectiveTarget,
+        customSlotTarget: manualTarget,
       }
     );
     working.globalFilter = prevProject.globalFilter;
@@ -571,9 +677,9 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       working.elements.push(...(JSON.parse(JSON.stringify(preservedCustom)) as SceneElement[]));
     }
 
-    // If user has EVEN MORE photos than maximalist internal+clean slots (e.g. 170–220 photos), append collision-aware frames
+    // Safety net: only append overflow frames if calibrator still fell short of effectiveTarget
     const afterFg = countForegroundPhotoSlots(working.elements);
-    const deficit = userPhotos.length - afterFg;
+    const deficit = effectiveTarget - afterFg;
     if (deficit > 0) {
       const extras = createExtraPhotoFramesForOverflow(
         working.slideCount,
@@ -597,10 +703,11 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       });
     }
 
-    // Fill EVERY photo cleanly into ratio-matched foreground frames!
+    // Fill EVERY photo cleanly into ratio-matched foreground frames (no duplicate loop when manualTarget > userPhotos.length!)
     const assignments = computeSmartAssignments(working.elements, userPhotos, mode, {
       includeBackgrounds: !prevDef.usesTactileCanvas && !keepBg,
       onlyEmpty: false,
+      allowRepeat: manualTarget === undefined,
     });
     const filled = applyAssignmentsToProject(working, assignments);
 
@@ -615,8 +722,11 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     scheduleAutoSave(working);
     const finalFg = countForegroundPhotoSlots(working.elements);
     const craftNote = matted > 0 ? ` · ${matted} rasio ekstrem dibingkai Mat Galeri` : morphed > 0 ? ` · ${morphed} bingkai disesuaikan` : '';
+    const emptyLeft = Math.max(0, finalFg - filled);
+    const modeTag = manualTarget !== undefined ? ` (target manual ${finalFg} slot)` : '';
+    const emptyNote = emptyLeft > 0 ? ` · ${emptyLeft} slot kosong siap drag-drop` : '';
     state.notify(
-      `Siap! ${finalFg} slot anti-tumpuk — ${Math.min(userPhotos.length, filled)}/${userPhotos.length} foto masuk pas rasio${craftNote}!`,
+      `Siap! ${filled}/${finalFg} slot terisi pas rasio${modeTag}${emptyNote}${craftNote}!`,
       'success'
     );
   },
@@ -2019,9 +2129,27 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     const nextProject = cloneProject(state.project);
     const themeDef = THEME_DEFINITIONS[nextProject.themeId];
     const includeBg = options?.includeBackgrounds ?? (!themeDef.usesTactileCanvas && !state.keepScenicBackgrounds);
+    const hasManualTarget = nextProject.customSlotTarget !== undefined;
+    const onlyEmpty = options?.onlyEmpty ?? false;
+    // When manual target is active & user has fewer photos than slots, clear old foreground assignments first so surplus slots stay cleanly empty
+    if (hasManualTarget && !onlyEmpty) {
+      for (const el of nextProject.elements) {
+        if (el.kind === 'photoFrame') {
+          el.slots.forEach((sl) => {
+            sl.mediaId = null;
+            sl.panX = 0;
+            sl.panY = 0;
+            sl.zoom = 1;
+          });
+        } else if (el.kind === 'cutout' && el.shapeMask !== 'free') {
+          el.mediaId = null;
+        }
+      }
+    }
     const assignments = computeSmartAssignments(nextProject.elements, userPhotos, mode, {
       includeBackgrounds: includeBg,
-      onlyEmpty: options?.onlyEmpty ?? false,
+      onlyEmpty,
+      allowRepeat: !hasManualTarget,
     });
     const filled = applyAssignmentsToProject(nextProject, assignments);
     // Automatically adapt single frames & apply creative Editorial-Mat on any extreme-ratio outlier so no photo suffers harsh crop!

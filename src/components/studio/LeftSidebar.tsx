@@ -453,8 +453,22 @@ export const LeftSidebar: React.FC = () => {
                     title="Otomatis tata ulang anti-tumpuk + pas-kan jumlah slot & rasio frame ke seluruh fotomu"
                   >
                     <Sparkles className="w-3.5 h-3.5" />
-                    Muat & Auto-Fit {userPhotoCount} Fotoku
+                    {project.customSlotTarget !== undefined
+                      ? `Muat & Auto-Fit (${project.customSlotTarget} Slot Manual)`
+                      : `Muat & Auto-Fit ${userPhotoCount} Fotoku`}
                   </button>
+                )}
+                {project.customSlotTarget !== undefined && (
+                  <div className="px-2 py-1 rounded-md bg-sky-500/10 border border-sky-400/30 text-[10px] text-sky-200/90 flex items-center justify-between gap-1.5">
+                    <span className="truncate">Target terkunci: {project.customSlotTarget} slot</span>
+                    <button
+                      type="button"
+                      onClick={() => useStudioStore.getState().setCustomSlotTarget(null)}
+                      className="text-sky-300 hover:text-white font-bold underline shrink-0"
+                    >
+                      Auto
+                    </button>
+                  </div>
                 )}
                 <button
                   type="button"

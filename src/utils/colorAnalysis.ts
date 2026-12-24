@@ -275,7 +275,7 @@ export function computeSmartAssignments(
   elements: SceneElement[],
   photos: MediaAsset[],
   mode: AutoFillMode,
-  options: { includeBackgrounds: boolean; onlyEmpty: boolean }
+  options: { includeBackgrounds: boolean; onlyEmpty: boolean; allowRepeat?: boolean }
 ): Map<string, string> {
   const usable = photos.filter((p) => !p.isCutout);
   const assignments = new Map<string, string>();
@@ -366,11 +366,16 @@ export function computeSmartAssignments(
   // Step 3: Orientation-Pure Frame Clustering + Windowed Aspect-Ratio Matching
   if (fgTargets.length === 0) return assignments;
 
+  const allowRepeat = options.allowRepeat ?? true;
   const pool: MediaAsset[] = [];
-  while (pool.length < fgTargets.length) {
+  if (allowRepeat) {
+    while (pool.length < fgTargets.length) {
+      pool.push(...ordered);
+    }
+  } else {
     pool.push(...ordered);
   }
-  const available = pool.slice(0, Math.max(fgTargets.length, ordered.length));
+  const available = allowRepeat ? pool.slice(0, Math.max(fgTargets.length, ordered.length)) : pool;
   const usedIndices = new Set<number>();
 
   // Helper to classify photo orientation cleanly
@@ -503,6 +508,7 @@ export function computeSmartAssignments(
       }
 
       if (bestIdx === -1) {
+        if (!allowRepeat) break;
         bestIdx = cursor % available.length;
       }
       usedIndices.add(bestIdx);

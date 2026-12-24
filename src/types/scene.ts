@@ -347,6 +347,8 @@ export interface CarouselProject {
   aspectRatio: AspectRatio;
   slideCount: number; // 4..20
   density: DensityMode;
+  /** Optional user-defined exact foreground slot target (sticky across theme switches until Reset Auto / Density change) */
+  customSlotTarget?: number;
   ornamentLevel: OrnamentLevel;
   globalFilter: FilmFilter;
   paperGrainOpacity: number; // 0..0.35

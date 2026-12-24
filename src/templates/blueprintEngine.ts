@@ -124,6 +124,262 @@ export function countForegroundPhotoSlots(elements: SceneElement[]): number {
   return count;
 }
 
+/** Safe lower/upper bounds for manual Slot Frame calibration given slideCount */
+export function getSlotTargetBounds(slideCount: number): { min: number; max: number } {
+  const safeSlides = Math.max(1, slideCount);
+  return {
+    min: safeSlides,
+    max: Math.min(300, Math.max(safeSlides, safeSlides * 15)),
+  };
+}
+
+function getExpandableFrameCap(variant: PhotoFrameElement['variant']): number {
+  switch (variant) {
+    case 'folio-plate':
+    case 'specimen-mount':
+    case 'riso-duotone-frame':
+    case 'contact-loupe':
+    case 'swiss-module':
+    case 'torn-photo':
+    case 'macos-window':
+    case 'phone-mockup':
+    case 'mini-grid':
+    case 'spiral-notebook':
+      return 6;
+    case 'filmstrip':
+      return 5;
+    case 'index-folio':
+      return 4;
+    case 'museum-mat':
+      return 3;
+    case 'pressed-frame':
+    case 'obi-strip-card':
+    case 'blueprint-frame':
+      return 2;
+    default:
+      return 1;
+  }
+}
+
+function syncFrameGridLayout(frame: PhotoFrameElement): void {
+  const n = frame.slots.length;
+  if (frame.variant === 'macos-window') {
+    frame.gridLayout = n >= 6 ? '3x2' : n === 5 ? 'bento-5' : n >= 3 ? '2x2' : undefined;
+  } else if (frame.variant === 'phone-mockup') {
+    frame.gridLayout = n >= 5 ? '2x3' : '2x2';
+  } else if (frame.variant === 'mini-grid') {
+    frame.gridLayout = n >= 5 ? '2x3' : n === 4 ? '2x2' : n === 3 ? '1x3' : undefined;
+  } else if (frame.variant === 'filmstrip') {
+    frame.gridLayout = n >= 5 ? 'horizontal-5' : n === 4 ? 'horizontal-4' : 'horizontal-3';
+  }
+}
+
+/**
+ * Exact 2-way foreground slot calibration (shrink OR grow) across all slides:
+ * - Shrinking: trims multi-slot frames round-robin across slides first (so Bento expands to 100% with zero empty holes),
+ *   then removes secondary frames only from slides with >= 2 frames (never leaving an empty slide).
+ * - Growing: expands existing theme-exclusive multi-slot containers round-robin 1 slot at a time first,
+ *   then appends collision-free theme-exclusive frames sized to hit `targetFgSlots` to the exact integer.
+ */
+export function calibrateProjectForegroundSlots(
+  elements: SceneElement[],
+  themeId: ThemeId,
+  slideCount: number,
+  baseH: number,
+  targetFgSlots: number,
+  helpers: {
+    nextId: (prefix: string) => string;
+    slotTag: (tag: string) => string;
+    pickSq: () => string | null;
+    pickCap: () => string;
+  }
+): void {
+  const { min, max } = getSlotTargetBounds(slideCount);
+  const target = Math.max(min, Math.min(max, Math.round(targetFgSlots)));
+  const theme = THEME_DEFINITIONS[themeId] ?? THEME_DEFINITIONS.snapcore;
+  const { nextId, slotTag, pickSq, pickCap } = helpers;
+
+  const slideOf = (el: SceneElement) =>
+    Math.max(0, Math.min(slideCount - 1, Math.floor((el.x + el.width / 2) / SLIDE_WIDTH)));
+
+  const countSlotsPerSlide = () => {
+    const counts = new Array<number>(slideCount).fill(0);
+    for (const el of elements) {
+      if (el.kind === 'photoFrame') counts[slideOf(el)] += el.slots.length;
+      else if (el.kind === 'cutout' && el.shapeMask !== 'free') counts[slideOf(el)] += 1;
+    }
+    return counts;
+  };
+
+  let currentFg = countForegroundPhotoSlots(elements);
+
+  // -------------------- A. SHRINKING (currentFg > target) --------------------
+  // Phase A1: Proportionally trim internal slots inside multi-slot frames round-robin from busiest slides
+  while (currentFg > target) {
+    const counts = countSlotsPerSlide();
+    const candidatesBySlide = new Map<number, PhotoFrameElement[]>();
+    for (const el of elements) {
+      if (el.kind === 'photoFrame' && el.slots.length > 1) {
+        const s = slideOf(el);
+        const list = candidatesBySlide.get(s) ?? [];
+        list.push(el);
+        candidatesBySlide.set(s, list);
+      }
+    }
+    if (candidatesBySlide.size === 0) break;
+
+    let bestSlide = -1;
+    let bestCount = -1;
+    for (const [s] of candidatesBySlide) {
+      if (counts[s] > bestCount) {
+        bestCount = counts[s];
+        bestSlide = s;
+      }
+    }
+    const slideFrames = candidatesBySlide.get(bestSlide)!;
+    slideFrames.sort((a, b) => b.slots.length - a.slots.length);
+    const frame = slideFrames[0];
+    frame.slots.pop();
+    syncFrameGridLayout(frame);
+    currentFg -= 1;
+  }
+
+  // Phase A2: If still above target, remove secondary single-slot frames/cutouts ONLY on slides that keep >= 1 hero frame
+  while (currentFg > target) {
+    const fgBySlide: SceneElement[][] = Array.from({ length: slideCount }, () => []);
+    for (const el of elements) {
+      if (el.kind === 'photoFrame' || (el.kind === 'cutout' && el.shapeMask !== 'free')) {
+        fgBySlide[slideOf(el)].push(el);
+      }
+    }
+
+    let bestSlide = -1;
+    let bestLen = 1; // strictly require >= 2 items on the slide so >= 1 always remains!
+    for (let s = 0; s < slideCount; s++) {
+      if (fgBySlide[s].length > bestLen) {
+        bestLen = fgBySlide[s].length;
+        bestSlide = s;
+      }
+    }
+    if (bestSlide === -1) break;
+
+    const group = fgBySlide[bestSlide];
+    // Prefer removing decorative template cutouts first, then smallest-area secondary single-slot photoFrame
+    const templateCutout = group.find((e) => e.kind === 'cutout' && e.shapeMask !== 'free');
+    let victim: SceneElement | undefined = templateCutout;
+    if (!victim) {
+      const singles = group
+        .filter((e): e is PhotoFrameElement => e.kind === 'photoFrame' && e.slots.length === 1)
+        .sort((a, b) => a.width * a.height - b.width * b.height);
+      victim = singles[0];
+    }
+    if (!victim) break;
+
+    const idx = elements.indexOf(victim);
+    if (idx === -1) break;
+    elements.splice(idx, 1);
+    currentFg -= 1;
+  }
+
+  // -------------------- B. GROWING (currentFg < target) --------------------
+  // Phase B1: Round-robin 1-slot-at-a-time expansion inside existing theme-exclusive multi-slot containers
+  while (currentFg < target) {
+    const counts = countSlotsPerSlide();
+    const expandableBySlide = new Map<number, PhotoFrameElement[]>();
+    for (const el of elements) {
+      if (el.kind === 'photoFrame' && el.slots.length < getExpandableFrameCap(el.variant)) {
+        const s = slideOf(el);
+        const list = expandableBySlide.get(s) ?? [];
+        list.push(el);
+        expandableBySlide.set(s, list);
+      }
+    }
+    if (expandableBySlide.size === 0) break;
+
+    let bestSlide = -1;
+    let lowestCount = Infinity;
+    for (const [s] of expandableBySlide) {
+      if (counts[s] < lowestCount) {
+        lowestCount = counts[s];
+        bestSlide = s;
+      }
+    }
+    const list = expandableBySlide.get(bestSlide)!;
+    list.sort((a, b) => a.slots.length - b.slots.length);
+    const frame = list[0];
+    frame.slots.push(makeSlot(nextId('slot'), pickSq(), slotTag('FIT')));
+    syncFrameGridLayout(frame);
+    currentFg += 1;
+  }
+
+  // Phase B2: Collision-aware theme-exclusive extra frames sized to hit `target` to the EXACT integer
+  if (currentFg < target) {
+    const extraSpec = getThemeExclusiveExtraSpec(themeId);
+    const fallbackSpots = [
+      { x: 690, y: 840 },
+      { x: 48, y: 40 },
+      { x: 680, y: 48 },
+      { x: 56, y: 860 },
+    ];
+    let attempt = 0;
+    const maxAttempts = slideCount * 6;
+
+    while (currentFg < target && attempt < maxAttempts) {
+      const rem = target - currentFg;
+      let useMulti = rem >= 3 && extraSpec.multiSlots > 1;
+      let w = useMulti ? extraSpec.multiW : extraSpec.singleW;
+      let h = useMulti ? extraSpec.multiH : extraSpec.singleH;
+
+      let spot =
+        findCollisionFreeSpot(slideCount, baseH, w, h, elements, attempt, 0.1, 0.14) ??
+        findCollisionFreeSpot(slideCount, baseH, w, h, elements, attempt, 0.16, 0.28);
+
+      if (!spot && useMulti) {
+        useMulti = false;
+        w = Math.min(extraSpec.singleW, 240);
+        h = Math.min(extraSpec.singleH, 265);
+        spot =
+          findCollisionFreeSpot(slideCount, baseH, w, h, elements, attempt, 0.12, 0.22) ??
+          findCollisionFreeSpot(slideCount, baseH, w, h, elements, attempt, 0.2, 0.42);
+      }
+
+      const slotCountToAdd = useMulti ? Math.min(rem, extraSpec.multiSlots) : 1;
+      const fallbackSlide = attempt % slideCount;
+      const fb = fallbackSpots[attempt % fallbackSpots.length];
+      const s = spot ? spot.slideIndex : fallbackSlide;
+      const xPos = spot ? spot.x : fallbackSlide * SLIDE_WIDTH + fb.x;
+      const yPos = spot
+        ? spot.y
+        : Math.min(Math.max(24, Math.round((fb.y / 1350) * baseH)), Math.max(24, baseH - h - 24));
+
+      const newFrame: PhotoFrameElement = {
+        id: nextId('frame'),
+        kind: 'photoFrame',
+        name: `Frame Ekstra Slide ${s + 1}`,
+        variant: useMulti ? extraSpec.multiVariant : extraSpec.singleVariant,
+        gridLayout: useMulti ? extraSpec.multiGridLayout : undefined,
+        x: xPos,
+        y: yPos,
+        width: w,
+        height: h,
+        rotation: theme.usesTactileCanvas ? 0 : attempt % 2 === 0 ? 2.4 : -2.4,
+        zIndex: 47 + (attempt % 3),
+        opacity: 1,
+        slots: Array.from({ length: slotCountToAdd }, () => makeSlot(nextId('slot'), pickSq(), slotTag('DUMP'))),
+        frameColor: extraSpec.frameColor,
+        accentColor: extraSpec.accentColor,
+        caption: pickCap(),
+        captionFont: theme.monoFont,
+        showShadow: true,
+      };
+      syncFrameGridLayout(newFrame);
+      elements.push(newFrame);
+      currentFg += slotCountToAdd;
+      attempt++;
+    }
+  }
+}
+
 function makeSlot(id: string, mediaId: string | null, label?: string): PhotoSlot {
   return {
     id,
@@ -374,6 +630,7 @@ export function generateThemeProject(
     ornamentLevel?: OrnamentLevel;
     quoteMood?: QuoteMoodId;
     targetForegroundSlots?: number;
+    customSlotTarget?: number;
   }
 ): CarouselProject {
   const safeSlideCount = Math.max(4, Math.min(20, Math.round(slideCount)));
@@ -509,18 +766,21 @@ export function generateThemeProject(
     push,
   });
 
-  // 3. ADAPTIVE MAXIMALIST PACKER (Strictly Theme-Exclusive! Zero foreign frame leaks, Zero overlap!)
-  if (density === 'maximalist' || (typeof options?.targetForegroundSlots === 'number' && options.targetForegroundSlots > countForegroundPhotoSlots(allElements))) {
+  // 3. EXACT 2-WAY SLOT CALIBRATION OR DENSITY PACKING (Strictly Theme-Exclusive! Zero foreign frame leaks!)
+  const hasExplicitTarget = typeof options?.targetForegroundSlots === 'number' && options.targetForegroundSlots > 0;
+  if (hasExplicitTarget) {
+    calibrateProjectForegroundSlots(allElements, themeId, safeSlideCount, baseH, options!.targetForegroundSlots!, {
+      nextId,
+      slotTag,
+      pickSq,
+      pickCap,
+    });
+  } else if (density === 'maximalist') {
     const defaultTargetFg = Math.round(safeSlideCount * 7.6); // ~152 foreground slots on 20 slides
-    const targetFgSlots =
-      typeof options?.targetForegroundSlots === 'number' && options.targetForegroundSlots > 0
-        ? options.targetForegroundSlots
-        : defaultTargetFg;
-
     let currentFg = countForegroundPhotoSlots(allElements);
 
     // Phase 1: Zero-overlap internal container upgrades using ONLY this theme's own frames
-    currentFg = upgradeThemeFramesInternally(themeId, allElements, targetFgSlots, currentFg, {
+    currentFg = upgradeThemeFramesInternally(themeId, allElements, defaultTargetFg, currentFg, {
       nextId,
       makeSlot,
       slotTag,
@@ -528,13 +788,13 @@ export function generateThemeProject(
       pickLand,
     });
 
-    // Phase 2: Collision-aware extra theme-exclusive frames only if still below targetFgSlots
+    // Phase 2: Collision-aware extra theme-exclusive frames only if still below defaultTargetFg
     const extraSpec = getThemeExclusiveExtraSpec(themeId);
     let attempt = 0;
     const maxAttempts = safeSlideCount * 3;
 
-    while (currentFg < targetFgSlots && attempt < maxAttempts) {
-      const rem = targetFgSlots - currentFg;
+    while (currentFg < defaultTargetFg && attempt < maxAttempts) {
+      const rem = defaultTargetFg - currentFg;
       let useMulti = rem >= 3 && extraSpec.multiSlots > 1;
       let w = useMulti ? extraSpec.multiW : extraSpec.singleW;
       let h = useMulti ? extraSpec.multiH : extraSpec.singleH;
@@ -543,7 +803,6 @@ export function generateThemeProject(
         findCollisionFreeSpot(safeSlideCount, baseH, w, h, allElements, attempt, 0.1, 0.12) ??
         findCollisionFreeSpot(safeSlideCount, baseH, w, h, allElements, attempt, 0.15, 0.24);
 
-      // Graceful fallback: if full multi-frame doesn't fit cleanly, try a compact single frame before stopping
       if (!spot && useMulti) {
         useMulti = false;
         w = Math.min(extraSpec.singleW, 240);
@@ -556,7 +815,7 @@ export function generateThemeProject(
       if (!spot) break;
 
       const s = spot.slideIndex;
-      const slotCountToAdd = useMulti ? extraSpec.multiSlots : 1;
+      const slotCountToAdd = useMulti ? Math.min(rem, extraSpec.multiSlots) : 1;
       const slots: PhotoSlot[] = Array.from({ length: slotCountToAdd }, () =>
         makeSlot(nextId('slot'), pickSq(), slotTag('DUMP'))
       );
@@ -617,6 +876,7 @@ export function generateThemeProject(
     aspectRatio,
     slideCount: safeSlideCount,
     density,
+    customSlotTarget: options?.customSlotTarget,
     ornamentLevel: options?.ornamentLevel ?? 'rich',
     globalFilter: theme.defaultFilter,
     paperGrainOpacity: theme.paperGrainOpacity,
