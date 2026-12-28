@@ -1,6 +1,7 @@
 import React, { useMemo } from 'react';
 import { BackgroundElement, FilmFilter, MediaAsset } from '../../types/scene';
-import { getBrushFadeMaskDataUrl } from '../../utils/filters';
+import { getBrushFadeMaskDataUrl, getTopoAtlasTileDataUrl } from '../../utils/filters';
+import { isDarkHex } from '../../utils/adaptiveGrid';
 import { generateTornPolygon, pointsToCssPolygon, pointsToSvgPath } from '../../utils/geometry';
 import { PhotoSlotView } from './PhotoSlotView';
 
@@ -131,8 +132,17 @@ export const BackgroundView: React.FC<BackgroundViewProps> = ({
         backgroundSize: '18px 18px, 100% 100%',
       };
     }
+    if (paperTexture === 'topo-atlas') {
+      const dark = isDarkHex(color);
+      const tileUrl = getTopoAtlasTileDataUrl(dark);
+      return {
+        backgroundImage: `url("${tileUrl}"), radial-gradient(${dark ? 'rgba(216,227,203,0.08)' : 'rgba(38,54,40,0.10)'} 1.2px, transparent 1.2px)`,
+        backgroundSize: '720px 720px, 24px 24px',
+        backgroundRepeat: 'repeat, repeat',
+      };
+    }
     return undefined;
-  }, [paperTexture]);
+  }, [paperTexture, color]);
 
   return (
     <div
@@ -169,18 +179,33 @@ export const BackgroundView: React.FC<BackgroundViewProps> = ({
         }}
       >
         {fillType === 'photo' && slot ? (
-          <PhotoSlotView
-            elementId={element.id}
-            slotIndex={-1}
-            slot={slot}
-            mediaMap={mediaMap}
-            globalFilter={globalFilter}
-            isSelectedSlot={isSelected}
-            className="w-full h-full"
-            onSelectSlot={onSelect}
-            onAssignMedia={onAssignMedia}
-            onSwapSlots={onSwapSlots}
-          />
+          <>
+            <PhotoSlotView
+              elementId={element.id}
+              slotIndex={-1}
+              slot={slot}
+              mediaMap={mediaMap}
+              globalFilter={globalFilter}
+              isSelectedSlot={isSelected}
+              className="w-full h-full"
+              onSelectSlot={onSelect}
+              onAssignMedia={onAssignMedia}
+              onSwapSlots={onSwapSlots}
+            />
+            {paperTexture === 'topo-atlas' && (
+              <>
+                <div
+                  className="absolute inset-0 pointer-events-none"
+                  style={{
+                    background: `linear-gradient(155deg, ${color}a8 0%, ${color}78 52%, ${colorEnd ?? color}9e 100%)`,
+                  }}
+                />
+                {textureStyle && (
+                  <div className="absolute inset-0 pointer-events-none opacity-80" style={textureStyle} />
+                )}
+              </>
+            )}
+          </>
         ) : (
           textureStyle && <div className="absolute inset-0 pointer-events-none" style={textureStyle} />
         )}

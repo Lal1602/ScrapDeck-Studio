@@ -25,7 +25,7 @@ export type FilmFilter =
   | 'dreamy'
   | 'bw';
 
-export type PaperTexture = 'none' | 'grain' | 'grid' | 'dot' | 'kraft' | 'linen';
+export type PaperTexture = 'none' | 'grain' | 'grid' | 'dot' | 'kraft' | 'linen' | 'topo-atlas';
 
 export const SLIDE_WIDTH = 1080;
 
@@ -111,6 +111,8 @@ export type PhotoFrameVariant =
   | 'specimen-mount'
   | 'pressed-frame'
   | 'wax-seal-card'
+  | 'deckle-folio'
+  | 'botanical-film'
   | 'riso-duotone-frame'
   | 'obi-strip-card'
   | 'contact-loupe'
@@ -168,6 +170,7 @@ export type WidgetVariant =
   | 'gallery-placard'
   | 'specimen-label'
   | 'field-compass'
+  | 'expedition-pass'
   | 'riso-stamp'
   | 'vertical-obi'
   | 'drafting-scale'
@@ -286,7 +289,16 @@ export type StickerVariant =
   | 'riso-burst-seal'
   | 'swiss-dimension-line'
   | 'swiss-grid-matrix'
-  | 'swiss-angle-arc';
+  | 'swiss-angle-arc'
+  // V9 Herbarium Field Atlas & Tactile Ephemera Ornaments
+  | 'herbarium-vellum-scrap'
+  | 'herbarium-expedition-stamp'
+  | 'herbarium-topo-badge'
+  | 'herbarium-dried-sprig'
+  | 'herbarium-kraft-swatch'
+  | 'herbarium-trail-tag'
+  | 'herbarium-ink-arrow'
+  | 'herbarium-pinned-note';
 
 export interface StickerElement extends BaseElement {
   kind: 'sticker';
@@ -330,6 +342,12 @@ export interface MediaAsset {
   height: number;
   aspectRatio: number;
   lastModified: number;
+  /** Original capture timestamp (ms) parsed from EXIF DateTimeOriginal (JPEG/HEIC/TIFF), falling back to lastModified */
+  takenAt?: number;
+  /** 64-bit perceptual difference hash (16-char hex) for instant local burst/duplicate detection */
+  visualHash?: string;
+  /** Laplacian focus sharpness metric (higher = crisper shot) for picking best burst frame */
+  sharpnessScore?: number;
   dominantHue: number; // 0..360
   dominantSat: number; // 0..100
   dominantLight: number; // 0..100
@@ -349,6 +367,8 @@ export interface CarouselProject {
   density: DensityMode;
   /** Optional user-defined exact foreground slot target (sticky across theme switches until Reset Auto / Density change) */
   customSlotTarget?: number;
+  /** 0-indexed slide numbers explicitly locked/pinned by the user so they never reset on slot/auto-fill changes */
+  lockedSlides?: number[];
   ornamentLevel: OrnamentLevel;
   globalFilter: FilmFilter;
   paperGrainOpacity: number; // 0..0.35

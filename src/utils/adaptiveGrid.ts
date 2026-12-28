@@ -68,6 +68,10 @@ export function getFrameInnerBounds(el: PhotoFrameElement): { innerW: number; in
       return { innerW: Math.max(60, w - 48), innerH: Math.max(60, h - 98) };
     case 'specimen-mount':
       return { innerW: Math.max(60, w - 52), innerH: Math.max(60, h - 84) };
+    case 'deckle-folio':
+      return { innerW: Math.max(60, w - 56), innerH: Math.max(60, h - 86) };
+    case 'botanical-film':
+      return { innerW: Math.max(60, w - (w >= h ? 48 : 80)), innerH: Math.max(60, h - (w >= h ? 88 : 48)) };
     case 'pressed-frame':
       return { innerW: Math.max(60, w - 64), innerH: Math.max(60, h - 96) };
     case 'riso-duotone-frame':

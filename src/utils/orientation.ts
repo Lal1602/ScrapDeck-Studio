@@ -77,6 +77,133 @@ export function readJpegExifOrientation(buffer: ArrayBuffer): number {
   return 1;
 }
 
+function parseExifDateString(raw: string): number | null {
+  // Standard EXIF format: "YYYY:MM:DD HH:MM:SS" (sometimes separated by '-' or '/')
+  const m = raw.trim().match(/^(\d{4})[:/-](\d{2})[:/-](\d{2})\s+(\d{2}):(\d{2}):(\d{2})/);
+  if (!m) return null;
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  const hour = Number(m[4]);
+  const min = Number(m[5]);
+  const sec = Number(m[6]);
+  if (year < 1970 || year > 2100 || month < 1 || month > 12 || day < 1 || day > 31) return null;
+  const ts = new Date(year, month - 1, day, hour, min, sec).getTime();
+  return Number.isFinite(ts) ? ts : null;
+}
+
+function readAsciiString(view: DataView, start: number, count: number): string {
+  const end = Math.min(view.byteLength, start + count);
+  let out = '';
+  for (let i = start; i < end; i++) {
+    const ch = view.getUint8(i);
+    if (ch === 0) break;
+    out += String.fromCharCode(ch);
+  }
+  return out;
+}
+
+function parseDateFromTiffBlock(view: DataView, tiffStart: number): number | null {
+  if (tiffStart + 8 > view.byteLength) return null;
+  const byteOrder = view.getUint16(tiffStart, false);
+  const littleEndian = byteOrder === 0x4949;
+  if (!littleEndian && byteOrder !== 0x4d4d) return null;
+  if (view.getUint16(tiffStart + 2, littleEndian) !== 42) return null;
+
+  const firstIfdRel = view.getUint32(tiffStart + 4, littleEndian);
+  const ifd0Start = tiffStart + firstIfdRel;
+  if (ifd0Start + 2 > view.byteLength) return null;
+
+  let dateTimeIfd0: number | null = null;
+  let exifSubIfdRel: number | null = null;
+
+  const ifd0Entries = view.getUint16(ifd0Start, littleEndian);
+  for (let i = 0; i < ifd0Entries; i++) {
+    const entryOff = ifd0Start + 2 + i * 12;
+    if (entryOff + 12 > view.byteLength) break;
+    const tag = view.getUint16(entryOff, littleEndian);
+    const count = view.getUint32(entryOff + 4, littleEndian);
+    if (tag === 0x8769) {
+      exifSubIfdRel = view.getUint32(entryOff + 8, littleEndian);
+    } else if (tag === 0x0132 && count >= 19) {
+      const valOff = tiffStart + view.getUint32(entryOff + 8, littleEndian);
+      dateTimeIfd0 = parseExifDateString(readAsciiString(view, valOff, Math.min(32, count)));
+    }
+  }
+
+  if (exifSubIfdRel !== null) {
+    const subStart = tiffStart + exifSubIfdRel;
+    if (subStart + 2 <= view.byteLength) {
+      const subEntries = view.getUint16(subStart, littleEndian);
+      let dateOriginal: number | null = null;
+      let dateDigitized: number | null = null;
+      for (let i = 0; i < subEntries; i++) {
+        const entryOff = subStart + 2 + i * 12;
+        if (entryOff + 12 > view.byteLength) break;
+        const tag = view.getUint16(entryOff, littleEndian);
+        const count = view.getUint32(entryOff + 4, littleEndian);
+        if ((tag === 0x9003 || tag === 0x9004) && count >= 19) {
+          const valOff = tiffStart + view.getUint32(entryOff + 8, littleEndian);
+          const parsed = parseExifDateString(readAsciiString(view, valOff, Math.min(32, count)));
+          if (tag === 0x9003 && parsed !== null) dateOriginal = parsed;
+          if (tag === 0x9004 && parsed !== null) dateDigitized = parsed;
+        }
+      }
+      if (dateOriginal !== null) return dateOriginal;
+      if (dateDigitized !== null) return dateDigitized;
+    }
+  }
+
+  return dateTimeIfd0;
+}
+
+/**
+ * Extracts EXIF DateTimeOriginal / DateTimeDigitized / DateTime ("Date taken") from raw JPEG, HEIC, or TIFF bytes.
+ * Scans for the standard `Exif\0\0` + TIFF header (`II*\0` / `MM\0*`) so iPhone `.HEIC` and `.JPG` files both work offline!
+ */
+export function readExifDateTaken(buffer: ArrayBuffer): number | null {
+  const bytes = new Uint8Array(buffer);
+  const view = new DataView(buffer);
+  if (bytes.length < 16) return null;
+
+  // Direct TIFF header at offset 0
+  if (
+    (bytes[0] === 0x49 && bytes[1] === 0x49 && bytes[2] === 0x2a && bytes[3] === 0x00) ||
+    (bytes[0] === 0x4d && bytes[1] === 0x4d && bytes[2] === 0x00 && bytes[3] === 0x2a)
+  ) {
+    const direct = parseDateFromTiffBlock(view, 0);
+    if (direct !== null) return direct;
+  }
+
+  // Scan for "Exif\0\0" marker inside JPEG APP1 or HEIC/ISOBMFF Exif item
+  const limit = Math.min(bytes.length - 14, 262144);
+  for (let i = 0; i < limit; i++) {
+    if (
+      bytes[i] === 0x45 && // 'E'
+      bytes[i + 1] === 0x78 && // 'x'
+      bytes[i + 2] === 0x69 && // 'i'
+      bytes[i + 3] === 0x66 && // 'f'
+      bytes[i + 4] === 0x00 &&
+      bytes[i + 5] === 0x00
+    ) {
+      const parsed = parseDateFromTiffBlock(view, i + 6);
+      if (parsed !== null) return parsed;
+    }
+  }
+  return null;
+}
+
+/** Convenience async wrapper reading only the header slice (<= 256 KB) to extract original capture time */
+export async function extractPhotoDateTaken(file: Blob): Promise<number | null> {
+  try {
+    const head = file.slice(0, Math.min(file.size, 262144));
+    const buf = await head.arrayBuffer();
+    return readExifDateTaken(buf);
+  } catch {
+    return null;
+  }
+}
+
 async function decodeUprightBitmap(blob: Blob): Promise<{
   source: CanvasImageSource;
   width: number;

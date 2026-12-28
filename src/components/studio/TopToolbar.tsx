@@ -1,5 +1,6 @@
 import React, { useRef } from 'react';
 import {
+  Check,
   Download,
   Eye,
   FolderOpen,
@@ -8,7 +9,6 @@ import {
   PenTool,
   Redo2,
   Save,
-  Sparkles,
   Undo2,
   Unlock,
 } from 'lucide-react';
@@ -23,6 +23,7 @@ export const TopToolbar: React.FC = () => {
   const isLayoutLocked = useStudioStore((s) => s.isLayoutLocked);
   const showSeamGuides = useStudioStore((s) => s.showSeamGuides);
   const isBrushMode = useStudioStore((s) => s.isBrushMode);
+  const lastSavedAt = useStudioStore((s) => s.lastSavedAt);
 
   const switchTheme = useStudioStore((s) => s.switchTheme);
   const setSlideCount = useStudioStore((s) => s.setSlideCount);
@@ -75,13 +76,13 @@ export const TopToolbar: React.FC = () => {
     <header className="h-14 bg-[#16181e] border-b border-zinc-800/90 px-3.5 flex items-center justify-between gap-2 shrink-0 z-30">
       {/* Brand + Theme Quick Switch */}
       <div className="flex items-center gap-2.5 min-w-0">
-        <div className="flex items-center gap-2 shrink-0">
-          <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-amber-400 via-rose-400 to-violet-500 flex items-center justify-center text-zinc-950 font-black shadow-md">
-            <Sparkles className="w-4 h-4" />
+        <div className="flex items-center gap-2.5 shrink-0">
+          <div className="w-8 h-8 rounded-lg shrink-0 shadow-md ring-1 ring-amber-300/20 overflow-hidden">
+            <img src="/favicon.svg" alt="ScrapDeck Studio" className="w-full h-full block" />
           </div>
           <div className="leading-tight hidden xl:block">
-            <div className="text-sm font-extrabold tracking-tight text-white">ScrapDeck</div>
-            <div className="text-[10px] text-zinc-400 font-medium">20-Slide Studio</div>
+            <div className="text-sm font-extrabold tracking-tight text-[#f5efe2]">ScrapDeck</div>
+            <div className="text-[10px] text-[#cca967]/90 font-semibold tracking-wide">Seamless Atelier</div>
           </div>
         </div>
 
@@ -229,6 +230,17 @@ export const TopToolbar: React.FC = () => {
         >
           <Grid className="w-4 h-4" />
         </button>
+
+        {/* Instant Auto-Save Status Indicator */}
+        {lastSavedAt !== null && (
+          <span
+            title="Semua editan tersimpan otomatis secara instan di browser (aman saat refresh)"
+            className="hidden xl:inline-flex items-center gap-1 px-2 py-1 rounded-md bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-[10px] font-semibold shrink-0 select-none"
+          >
+            <Check className="w-3 h-3 stroke-[2.5] shrink-0" />
+            <span>Tersimpan</span>
+          </span>
+        )}
 
         {/* Save / Load JSON Draft */}
         <button

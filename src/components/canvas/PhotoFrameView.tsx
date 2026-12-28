@@ -1184,6 +1184,142 @@ export const PhotoFrameView: React.FC<PhotoFrameViewProps> = ({
     );
   }
 
+  // 20B. V9 HERBARIUM DECKLE-EDGE COTTON FOLIO (Handmade torn-edge cotton rag sheet with linen corner tapes — 1..6 Bento slots!)
+  if (variant === 'deckle-folio') {
+    const isDark = isDarkHex(frameColor || '#f4ede0');
+    const outerPts = generateAllSidesTornPolygon(width, height, tornSeed, 3, 7);
+    const outerClip = pointsToCssPolygon(outerPts, width, height);
+    const ink = accentColor || (isDark ? '#d4dec7' : '#24352a');
+    return (
+      <div
+        className="w-full h-full relative"
+        style={{
+          filter: showShadow ? 'drop-shadow(0 16px 28px rgba(20, 28, 22, 0.28))' : undefined,
+        }}
+      >
+        <div
+          className="w-full h-full flex flex-col p-6 relative"
+          style={{
+            backgroundColor: frameColor || '#f4ede0',
+            clipPath: outerClip,
+            backgroundImage: isDark
+              ? 'radial-gradient(rgba(242,236,221,0.06) 1px, transparent 1px)'
+              : 'radial-gradient(rgba(110,88,62,0.09) 1px, transparent 1px)',
+            backgroundSize: '14px 14px',
+          }}
+        >
+          <div
+            className="flex-1 min-h-0 min-w-0 overflow-hidden p-1.5 border"
+            style={{ borderColor: isDark ? 'rgba(212,222,199,0.28)' : 'rgba(92,82,66,0.28)' }}
+          >
+            {renderBentoSlots(12)}
+          </div>
+          <div
+            className="pt-2.5 flex items-center justify-between text-[11.5px] tracking-[0.2em] uppercase shrink-0"
+            style={{ fontFamily: '"Courier Prime", monospace', color: ink }}
+          >
+            <span className="font-bold truncate">{caption || 'DECKLE FOLIO'}</span>
+            <span className="opacity-75 shrink-0">{subCaption || 'COTTON 320G'}</span>
+          </div>
+        </div>
+        {/* Two crossed archival linen tapes anchoring top corners */}
+        <FrostedTape
+          color={tapeColor || (isDark ? 'rgba(212, 222, 199, 0.50)' : 'rgba(224, 212, 188, 0.80)')}
+          className="-top-2.5 left-9 w-[78px] h-[22px]"
+          rotate={-18}
+        />
+        <FrostedTape
+          color={tapeColor || (isDark ? 'rgba(212, 222, 199, 0.50)' : 'rgba(224, 212, 188, 0.80)')}
+          className="-top-2.5 right-9 w-[78px] h-[22px]"
+          rotate={16}
+        />
+      </div>
+    );
+  }
+
+  // 20C. V9 HERBARIUM ARCHIVAL 35MM FIELD FILM STRIP (Naturalist cream/forest contact roll — 3..5 frames!)
+  if (variant === 'botanical-film') {
+    const isHorizontal = width >= height;
+    const isDark = isDarkHex(frameColor || '#223127');
+    const ink = accentColor || (isDark ? '#d9c6a3' : '#24352a');
+    const sprocketColor = isDark ? 'rgba(239, 232, 216, 0.72)' : 'rgba(34, 49, 39, 0.34)';
+    const sprocketCount = isHorizontal ? Math.max(10, Math.floor(width / 46)) : Math.max(8, Math.floor(height / 46));
+    return (
+      <div
+        className="w-full h-full relative rounded-[4px] overflow-hidden flex flex-col border"
+        style={{
+          backgroundColor: frameColor || '#223127',
+          borderColor: isDark ? 'rgba(217, 198, 163, 0.32)' : 'rgba(36, 53, 42, 0.32)',
+          boxShadow: showShadow ? '0 18px 34px rgba(18, 26, 20, 0.32)' : undefined,
+        }}
+      >
+        {isHorizontal ? (
+          <>
+            <div className="h-[26px] px-4 flex items-center justify-between shrink-0">
+              {Array.from({ length: sprocketCount }, (_, i) => (
+                <span key={i} className="w-[18px] h-[11px] rounded-[2px]" style={{ backgroundColor: sprocketColor }} />
+              ))}
+            </div>
+            <div
+              className="px-5 pb-1 flex items-center justify-between text-[11px] font-bold tracking-[0.22em] uppercase shrink-0"
+              style={{ fontFamily: '"Courier Prime", monospace', color: ink }}
+            >
+              <span className="truncate">{caption || 'FIELD ROLL 35MM'}</span>
+              <span className="opacity-80 shrink-0">{subCaption || 'ISO 400 · NATURA'}</span>
+            </div>
+            <div className="flex-1 min-h-0 px-5 py-1.5 flex items-stretch gap-3">
+              {slots.map((_, idx) => (
+                <div key={idx} className="flex-1 min-w-0 min-h-0 flex flex-col gap-1">
+                  <div className="flex-1 min-h-0 relative overflow-hidden rounded-[2px] border border-white/15">
+                    {renderSlot(idx)}
+                  </div>
+                  <div
+                    className="text-[10px] font-mono tracking-widest opacity-75 text-center shrink-0"
+                    style={{ color: ink }}
+                  >
+                    {String(idx + 1).padStart(2, '0')}A
+                  </div>
+                </div>
+              ))}
+            </div>
+            <div className="h-[24px] px-4 flex items-center justify-between shrink-0">
+              {Array.from({ length: sprocketCount }, (_, i) => (
+                <span key={i} className="w-[18px] h-[11px] rounded-[2px]" style={{ backgroundColor: sprocketColor }} />
+              ))}
+            </div>
+          </>
+        ) : (
+          <div className="flex-1 min-h-0 flex items-stretch">
+            <div className="w-[26px] py-4 flex flex-col items-center justify-between shrink-0">
+              {Array.from({ length: sprocketCount }, (_, i) => (
+                <span key={i} className="w-[11px] h-[18px] rounded-[2px]" style={{ backgroundColor: sprocketColor }} />
+              ))}
+            </div>
+            <div className="flex-1 min-w-0 py-3 flex flex-col gap-2.5">
+              <div
+                className="flex items-center justify-between text-[10px] font-bold tracking-[0.2em] uppercase shrink-0"
+                style={{ fontFamily: '"Courier Prime", monospace', color: ink }}
+              >
+                <span className="truncate">{caption || 'FIELD ROLL'}</span>
+                <span>400</span>
+              </div>
+              {slots.map((_, idx) => (
+                <div key={idx} className="flex-1 min-h-0 relative overflow-hidden rounded-[2px] border border-white/15">
+                  {renderSlot(idx)}
+                </div>
+              ))}
+            </div>
+            <div className="w-[26px] py-4 flex flex-col items-center justify-between shrink-0">
+              {Array.from({ length: sprocketCount }, (_, i) => (
+                <span key={i} className="w-[11px] h-[18px] rounded-[2px]" style={{ backgroundColor: sprocketColor }} />
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
+
   // 21. V7 RISOGRAPH OFFSET DUOTONE FRAME (Tokyo Risograph Press exclusive — 1..6 Pinterest Bento slots!)
   if (variant === 'riso-duotone-frame') {
     return (

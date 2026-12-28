@@ -18,6 +18,7 @@ import {
   getBrushFadeMaskDataUrl,
   getCrumpledPaperDataUrl,
   getFilmGrainDataUrl,
+  getTopoAtlasTileDataUrl,
   resolveCssFilter,
 } from '../utils/filters';
 import {
@@ -111,6 +112,18 @@ async function preloadSceneImages(
     }
   }
 
+  // Preload seamless topographic field-atlas tiles (light + dark) if any background uses topo-atlas
+  if (project.elements.some((el) => el.kind === 'background' && el.paperTexture === 'topo-atlas')) {
+    await Promise.all([
+      loadImage(getTopoAtlasTileDataUrl(false))
+        .then((img) => cache.set('__topo_light__', img))
+        .catch(() => {}),
+      loadImage(getTopoAtlasTileDataUrl(true))
+        .then((img) => cache.set('__topo_dark__', img))
+        .catch(() => {}),
+    ]);
+  }
+
   // Preload organic brush-fade alpha masks for any seamless brush-fade backgrounds
   await Promise.all(
     project.elements.map(async (el) => {
@@ -147,6 +160,61 @@ function drawRoundedRect(ctx: CanvasRenderingContext2D, x: number, y: number, w:
   const radius = Math.min(r, w / 2, h / 2);
   ctx.beginPath();
   ctx.roundRect(x, y, w, h, radius);
+}
+
+/**
+ * Progressive high-quality downsampler for Canvas 2D:
+ * Single-pass drawImage() in Chromium drops pixels when shrinking >2.1x (making 4-up grids blurry).
+ * Halving stepwise with imageSmoothingQuality='high' produces Lightroom-grade crisp faces & edges.
+ */
+function drawImageCrisp(
+  ctx: CanvasRenderingContext2D,
+  img: HTMLImageElement,
+  dx: number,
+  dy: number,
+  drawW: number,
+  drawH: number
+) {
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+
+  const iw = img.naturalWidth || img.width || 1;
+  const ih = img.naturalHeight || img.height || 1;
+  const m = typeof ctx.getTransform === 'function' ? ctx.getTransform() : null;
+  const scaleFactor = m ? Math.max(0.25, Math.hypot(m.a, m.b)) : 1;
+  const targetPxW = Math.max(1, Math.round(drawW * scaleFactor));
+  const targetPxH = Math.max(1, Math.round(drawH * scaleFactor));
+
+  // Only run multi-step halving when shrinking >2.15x in actual output pixels
+  if (typeof document === 'undefined' || (iw <= targetPxW * 2.15 && ih <= targetPxH * 2.15)) {
+    ctx.drawImage(img, dx, dy, drawW, drawH);
+    return;
+  }
+
+  let curSource: CanvasImageSource = img;
+  let curW = iw;
+  let curH = ih;
+  let stepCanvas: HTMLCanvasElement | null = null;
+
+  while (curW > targetPxW * 2.15 || curH > targetPxH * 2.15) {
+    const nextW = Math.max(targetPxW, Math.round(curW * 0.5));
+    const nextH = Math.max(targetPxH, Math.round(curH * 0.5));
+    const tmp = document.createElement('canvas');
+    tmp.width = nextW;
+    tmp.height = nextH;
+    const tctx = tmp.getContext('2d');
+    if (!tctx) break;
+    tctx.imageSmoothingEnabled = true;
+    tctx.imageSmoothingQuality = 'high';
+    tctx.drawImage(curSource, 0, 0, curW, curH, 0, 0, nextW, nextH);
+    curSource = tmp;
+    stepCanvas = tmp;
+    curW = nextW;
+    curH = nextH;
+    if (curW === targetPxW && curH === targetPxH) break;
+  }
+
+  ctx.drawImage(stepCanvas ?? img, 0, 0, curW, curH, dx, dy, drawW, drawH);
 }
 
 /** Draws an image with CSS object-fit: cover + panX/panY/zoom + optional film filter inside a rectangle */
@@ -239,7 +307,7 @@ function drawSlotCover(
 
     ctx.save();
     if (cssFilter !== 'none') ctx.filter = cssFilter;
-    ctx.drawImage(img, dx, dy, drawW, drawH);
+    drawImageCrisp(ctx, img, dx, dy, drawW, drawH);
     ctx.restore();
 
     // Delicate frosted archival mini-tape at top center
@@ -270,7 +338,7 @@ function drawSlotCover(
     const drawH = ih * scaleContain;
     const dx = x + (w - drawW) * 0.5;
     const dy = y + (h - drawH) * 0.5;
-    ctx.drawImage(img, dx, dy, drawW, drawH);
+    drawImageCrisp(ctx, img, dx, dy, drawW, drawH);
     ctx.restore();
     return;
   }
@@ -287,7 +355,7 @@ function drawSlotCover(
   const dx = x - extraX * posX;
   const dy = y - extraY * posY;
 
-  ctx.drawImage(img, dx, dy, drawW, drawH);
+  drawImageCrisp(ctx, img, dx, dy, drawW, drawH);
   ctx.restore();
 }
 
@@ -327,6 +395,27 @@ function drawBackgroundContentRaw(
   const { width: w, height: h, fillType, color, colorEnd, gradientAngle = 135, paperTexture, slot } = el;
   if (fillType === 'photo' && slot) {
     drawSlotCover(ctx, slot, imgCache, 0, 0, w, h, globalFilter);
+    if (paperTexture === 'topo-atlas') {
+      // Atmospheric forest/parchment mist tint + translucent elevation contour lines matching DOM 1:1
+      ctx.save();
+      const tint = ctx.createLinearGradient(0, 0, w * 0.4, h);
+      tint.addColorStop(0, `${color}a8`);
+      tint.addColorStop(0.52, `${color}78`);
+      tint.addColorStop(1, `${colorEnd ?? color}9e`);
+      ctx.fillStyle = tint;
+      ctx.fillRect(0, 0, w, h);
+
+      const topoImg = imgCache.get(isDarkHex(color) ? '__topo_dark__' : '__topo_light__');
+      if (topoImg) {
+        const pat = ctx.createPattern(topoImg, 'repeat');
+        if (pat) {
+          ctx.globalAlpha = 0.8;
+          ctx.fillStyle = pat;
+          ctx.fillRect(0, 0, w, h);
+        }
+      }
+      ctx.restore();
+    }
   } else {
     if (fillType === 'gradient' && colorEnd) {
       const rad = ((gradientAngle - 90) * Math.PI) / 180;
@@ -376,6 +465,24 @@ function drawBackgroundContentRaw(
       kg.addColorStop(1, 'rgba(182,146,102,0.14)');
       ctx.fillStyle = kg;
       ctx.fillRect(0, 0, w, h);
+    } else if (paperTexture === 'topo-atlas') {
+      const dark = isDarkHex(color);
+      const topoImg = imgCache.get(dark ? '__topo_dark__' : '__topo_light__');
+      if (topoImg) {
+        const pat = ctx.createPattern(topoImg, 'repeat');
+        if (pat) {
+          ctx.save();
+          ctx.fillStyle = pat;
+          ctx.fillRect(0, 0, w, h);
+          ctx.restore();
+        }
+      }
+      ctx.fillStyle = dark ? 'rgba(216,227,203,0.08)' : 'rgba(38,54,40,0.10)';
+      for (let gx = 12; gx < w; gx += 24) {
+        for (let gy = 12; gy < h; gy += 24) {
+          ctx.fillRect(gx, gy, 1.3, 1.3);
+        }
+      }
     }
   }
 }
@@ -838,6 +945,126 @@ function drawPhotoFrameElement(
     ctx.textBaseline = 'middle';
     ctx.fillText('2026', sx, sy);
     ctx.restore();
+    return;
+  }
+
+  if (variant === 'deckle-folio') {
+    const isDark = isDarkHex(frameColor || '#f4ede0');
+    const outerPts = generateAllSidesTornPolygon(w, h, tornSeed, 3, 7);
+    const pad = 24;
+    const botH = 38;
+    ctx.save();
+    applyShadow();
+    tracePolygon(ctx, outerPts);
+    ctx.fillStyle = frameColor || '#f4ede0';
+    ctx.fill();
+    ctx.restore();
+
+    ctx.save();
+    tracePolygon(ctx, outerPts);
+    ctx.clip();
+    ctx.strokeStyle = isDark ? 'rgba(212,222,199,0.28)' : 'rgba(92,82,66,0.28)';
+    ctx.lineWidth = 1.2;
+    ctx.strokeRect(pad - 4, pad - 4, w - (pad - 4) * 2, h - pad - botH + 8);
+    drawAdaptiveGrid(pad + 2, pad + 2, w - (pad + 2) * 2, h - pad - botH - 4, 12, 0);
+
+    ctx.fillStyle = accentColor || (isDark ? '#d4dec7' : '#24352a');
+    ctx.font = '700 11.5px "Courier Prime", monospace';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText((caption || 'DECKLE FOLIO').toUpperCase(), pad, h - botH * 0.48, w * 0.58);
+    ctx.textAlign = 'right';
+    ctx.globalAlpha = 0.78;
+    ctx.fillText((subCaption || 'COTTON 320G').toUpperCase(), w - pad, h - botH * 0.48);
+    ctx.restore();
+
+    const linenTape = tapeColor || (isDark ? 'rgba(212, 222, 199, 0.50)' : 'rgba(224, 212, 188, 0.80)');
+    drawMiniTape(ctx, 74, 2, 78, 22, -18, linenTape);
+    drawMiniTape(ctx, w - 74, 2, 78, 22, 16, linenTape);
+    return;
+  }
+
+  if (variant === 'botanical-film') {
+    const isHorizontal = w >= h;
+    const isDark = isDarkHex(frameColor || '#223127');
+    const ink = accentColor || (isDark ? '#d9c6a3' : '#24352a');
+    const sprocketColor = isDark ? 'rgba(239, 232, 216, 0.72)' : 'rgba(34, 49, 39, 0.34)';
+    ctx.save();
+    applyShadow();
+    ctx.fillStyle = frameColor || '#223127';
+    drawRoundedRect(ctx, 0, 0, w, h, 4);
+    ctx.fill();
+    ctx.strokeStyle = isDark ? 'rgba(217, 198, 163, 0.32)' : 'rgba(36, 53, 42, 0.32)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.restore();
+
+    const sprocketCount = isHorizontal ? Math.max(10, Math.floor(w / 46)) : Math.max(8, Math.floor(h / 46));
+    ctx.fillStyle = sprocketColor;
+    for (let i = 0; i < sprocketCount; i++) {
+      const t = (i + 0.5) / sprocketCount;
+      if (isHorizontal) {
+        const sx = 16 + t * (w - 32) - 9;
+        drawRoundedRect(ctx, sx, 7, 18, 11, 2);
+        ctx.fill();
+        drawRoundedRect(ctx, sx, h - 18, 18, 11, 2);
+        ctx.fill();
+      } else {
+        const sy = 16 + t * (h - 32) - 9;
+        drawRoundedRect(ctx, 7, sy, 11, 18, 2);
+        ctx.fill();
+        drawRoundedRect(ctx, w - 18, sy, 11, 18, 2);
+        ctx.fill();
+      }
+    }
+
+    if (isHorizontal) {
+      ctx.save();
+      ctx.fillStyle = ink;
+      ctx.font = '700 11px "Courier Prime", monospace';
+      ctx.textBaseline = 'top';
+      ctx.textAlign = 'left';
+      ctx.fillText((caption || 'FIELD ROLL 35MM').toUpperCase(), 20, 27, w * 0.6);
+      ctx.textAlign = 'right';
+      ctx.globalAlpha = 0.8;
+      ctx.fillText((subCaption || 'ISO 400 · NATURA').toUpperCase(), w - 20, 27);
+      ctx.restore();
+
+      const padX = 20;
+      const topY = 46;
+      const innerW = w - padX * 2;
+      const innerH = h - topY - 40;
+      const gap = 12;
+      const cw = (innerW - gap * Math.max(0, slots.length - 1)) / Math.max(1, slots.length);
+      slots.forEach((slot, idx) => {
+        const cx = padX + idx * (cw + gap);
+        drawSlotCover(ctx, slot, imgCache, cx, topY, cw, innerH, globalFilter, 2, paperBg);
+        ctx.save();
+        ctx.fillStyle = ink;
+        ctx.globalAlpha = 0.78;
+        ctx.font = '600 10px "Courier Prime", monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText(`${String(idx + 1).padStart(2, '0')}A`, cx + cw / 2, topY + innerH + 12);
+        ctx.restore();
+      });
+    } else {
+      const padX = 28;
+      const topY = 30;
+      const innerW = w - padX * 2;
+      const innerH = h - topY - 16;
+      const gap = 10;
+      const ch = (innerH - gap * Math.max(0, slots.length - 1)) / Math.max(1, slots.length);
+      ctx.save();
+      ctx.fillStyle = ink;
+      ctx.font = '700 10px "Courier Prime", monospace';
+      ctx.fillText((caption || 'FIELD ROLL').toUpperCase(), padX, 18, innerW - 32);
+      ctx.textAlign = 'right';
+      ctx.fillText('400', w - padX, 18);
+      ctx.restore();
+      slots.forEach((slot, idx) => {
+        drawSlotCover(ctx, slot, imgCache, padX, topY + idx * (ch + gap), innerW, ch, globalFilter, 2, paperBg);
+      });
+    }
     return;
   }
 
@@ -1990,24 +2217,27 @@ function drawWidgetElement(ctx: CanvasRenderingContext2D, el: WidgetElement) {
 
   if (variant === 'sticky-note') {
     ctx.save();
-    ctx.shadowColor = 'rgba(0,0,0,0.2)';
-    ctx.shadowBlur = 26;
-    ctx.shadowOffsetY = 12;
+    ctx.shadowColor = 'rgba(0,0,0,0.26)';
+    ctx.shadowBlur = 28;
+    ctx.shadowOffsetY = 14;
     ctx.fillStyle = bgColor;
     ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = 'rgba(0,0,0,0.1)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(0.5, 0.5, w - 1, h - 1);
     ctx.restore();
 
-    drawMiniTape(ctx, w / 2, 0, 110, 30, -2, 'rgba(255,255,255,0.58)');
+    drawMiniTape(ctx, w / 2, 0, 108, 28, -2, 'rgba(244, 242, 236, 0.58)');
     ctx.save();
     ctx.fillStyle = textColor;
-    ctx.font = '700 30px "Shantell Sans", cursive';
-    ctx.fillText(title, 28, 56, w - 56);
-    ctx.font = '500 30px "Caveat", cursive';
-    wrapText(ctx, subtitle, 28, 120, w - 56, 38);
-    ctx.font = '400 18px "Space Mono", monospace';
+    ctx.font = '800 22px "Space Mono", monospace';
+    ctx.fillText((title || '').toUpperCase(), 24, 48, w - 48);
+    ctx.font = '500 26px "Plus Jakarta Sans", sans-serif';
+    wrapText(ctx, subtitle, 24, h * 0.44, w - 48, 34);
+    ctx.font = '400 14px "Space Mono", monospace';
     ctx.textAlign = 'right';
-    ctx.globalAlpha = 0.72;
-    ctx.fillText(dateText, w - 28, h - 26);
+    ctx.globalAlpha = 0.65;
+    ctx.fillText(dateText, w - 24, h - 24);
     ctx.restore();
     return;
   }
@@ -2191,107 +2421,361 @@ function drawWidgetElement(ctx: CanvasRenderingContext2D, el: WidgetElement) {
     return;
   }
 
-  // ==================== V7 HIGHCRAFT SOVEREIGN WIDGETS ====================
+  // ==================== V7 HIGHCRAFT SOVEREIGN WIDGETS (1:1 DOM PARITY) ====================
 
   if (variant === 'gallery-placard') {
+    const isDark = isDarkHex(bgColor || '#f5f0e7');
+    const ink = textColor || (isDark ? '#f0e7d6' : '#221f1b');
+    const brass = accentColor || (isDark ? '#cca967' : '#a68754');
     ctx.save();
-    ctx.shadowColor = 'rgba(0,0,0,0.18)';
-    ctx.shadowBlur = 20;
-    ctx.shadowOffsetY = 8;
-    ctx.fillStyle = bgColor || '#f7f3eb';
+    ctx.shadowColor = 'rgba(24,22,18,0.22)';
+    ctx.shadowBlur = 26;
+    ctx.shadowOffsetY = 12;
+    ctx.fillStyle = bgColor || '#f5f0e7';
     ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = isDark ? 'rgba(204, 169, 103, 0.42)' : 'rgba(166, 135, 84, 0.35)';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(0.75, 0.75, w - 1.5, h - 1.5);
     ctx.restore();
 
     ctx.save();
-    ctx.strokeStyle = accentColor || '#9a7d48';
-    ctx.lineWidth = 1.5;
-    ctx.strokeRect(8, 8, w - 16, h - 16);
-    ctx.fillStyle = accentColor || '#9a7d48';
-    ctx.font = '600 11px "IBM Plex Mono", monospace';
-    ctx.fillText((dateText || 'EXHIBITION NOTE').toUpperCase(), 24, 34);
-    ctx.fillStyle = textColor || '#1e1c1a';
-    ctx.font = '600 26px "Cormorant Garamond", Georgia, serif';
-    ctx.fillText(title || 'Atelier Monolith', 24, 68, w - 48);
-    ctx.font = 'italic 400 18px "Cormorant Garamond", Georgia, serif';
-    wrapText(ctx, subtitle || 'Curated archive study.', 24, 102, w - 48, 24);
+    const pad = 24;
+    ctx.fillStyle = brass;
+    ctx.font = '600 12px "IBM Plex Mono", monospace';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.fillText((title || 'EXHIBITION PLATE').toUpperCase(), pad, pad, w - pad * 2 - 72);
+    ctx.fillStyle = ink;
+    ctx.globalAlpha = 0.75;
+    ctx.font = '400 11px "IBM Plex Mono", monospace';
+    ctx.textAlign = 'right';
+    ctx.fillText((dateText || 'NO. 2026').toUpperCase(), w - pad, pad);
+    ctx.globalAlpha = 1;
+
+    ctx.strokeStyle = isDark ? 'rgba(204, 169, 103, 0.30)' : 'rgba(168, 162, 158, 0.40)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(pad, pad + 24);
+    ctx.lineTo(w - pad, pad + 24);
+    ctx.stroke();
+
+    ctx.fillStyle = ink;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.font = 'italic 600 22px "Cormorant Garamond", "Newsreader", Georgia, serif';
+    wrapText(
+      ctx,
+      `“${subtitle || 'Restraint gives every frame the silence it needs to speak.'}”`,
+      pad,
+      Math.max(pad + 40, h * 0.36),
+      w - pad * 2,
+      30
+    );
+
+    ctx.globalAlpha = 0.7;
+    ctx.font = '400 11px "IBM Plex Mono", monospace';
+    ctx.textBaseline = 'bottom';
+    ctx.textAlign = 'left';
+    ctx.fillText('ARCHIVAL PRINT · 300GSM', pad, h - pad);
+    ctx.textAlign = 'right';
+    ctx.fillText('ED. 01/01', w - pad, h - pad);
     ctx.restore();
     return;
   }
 
   if (variant === 'specimen-label') {
+    const isDark = isDarkHex(bgColor || '#f6f1e4');
+    const ink = textColor || (isDark ? '#f2ecdd' : '#243228');
+    const ruleColor = isDark ? 'rgba(212, 222, 199, 0.28)' : 'rgba(87, 83, 78, 0.32)';
+    const headerAccent = accentColor || (isDark ? '#c9d6ba' : '#2f4538');
     ctx.save();
-    ctx.shadowColor = 'rgba(0,0,0,0.18)';
-    ctx.shadowBlur = 18;
-    ctx.shadowOffsetY = 8;
-    ctx.fillStyle = bgColor || '#f2ebdc';
+    ctx.shadowColor = 'rgba(32,38,30,0.18)';
+    ctx.shadowBlur = 22;
+    ctx.shadowOffsetY = 10;
+    ctx.fillStyle = bgColor || '#f6f1e4';
     ctx.fillRect(0, 0, w, h);
     ctx.restore();
 
     ctx.save();
-    ctx.strokeStyle = accentColor || '#3f5a44';
-    ctx.lineWidth = 2;
-    ctx.strokeRect(6, 6, w - 12, h - 12);
-    ctx.fillStyle = accentColor || '#3f5a44';
-    ctx.font = '700 11px "IBM Plex Mono", monospace';
-    ctx.fillText(`HERBARIUM · ${(dateText || '2026').toUpperCase()}`, 20, 30);
-    ctx.strokeStyle = 'rgba(63, 90, 68, 0.35)';
+    ctx.strokeStyle = ruleColor;
     ctx.lineWidth = 1;
+    ctx.strokeRect(0.5, 0.5, w - 1, h - 1);
+    ctx.strokeRect(6, 6, w - 12, h - 12);
+
+    const pad = 20;
+    ctx.fillStyle = headerAccent;
+    ctx.font = '700 12px "Courier Prime", monospace';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.fillText(`HERBARIUM · ${(title || 'SPECIMEN').toUpperCase()}`, pad, pad, w - pad * 2 - 108);
+
+    ctx.fillStyle = ink;
+    ctx.globalAlpha = 0.75;
+    ctx.font = '400 11px "Courier Prime", monospace';
+    ctx.textAlign = 'right';
+    ctx.fillText(dateText || 'N 07° · E 112°', w - pad, pad);
+    ctx.globalAlpha = 1;
+
+    ctx.strokeStyle = ruleColor;
     ctx.beginPath();
-    ctx.moveTo(20, 42);
-    ctx.lineTo(w - 20, 42);
+    ctx.moveTo(pad, pad + 20);
+    ctx.lineTo(w - pad, pad + 20);
     ctx.stroke();
-    ctx.fillStyle = textColor || '#263328';
-    ctx.font = 'italic 600 22px "Newsreader", Georgia, serif';
-    ctx.fillText(title || 'Botanical Note', 20, 72, w - 40);
-    ctx.font = '400 15px "IBM Plex Mono", monospace';
-    wrapText(ctx, subtitle || 'Collected outdoors.', 20, 102, w - 40, 22);
+
+    ctx.fillStyle = ink;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.font = 'italic 400 20px "Fraunces", "Newsreader", Georgia, serif';
+    wrapText(
+      ctx,
+      subtitle || 'Collected under calm afternoon light, pressed & archived in sequence.',
+      pad,
+      Math.max(pad + 34, h * 0.38),
+      w - pad * 2,
+      28
+    );
+
+    ctx.strokeStyle = ruleColor;
+    ctx.setLineDash([4, 3]);
+    ctx.beginPath();
+    ctx.moveTo(pad, h - pad - 18);
+    ctx.lineTo(w - pad, h - pad - 18);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    ctx.globalAlpha = 0.7;
+    ctx.font = '400 11px "Courier Prime", monospace';
+    ctx.textBaseline = 'bottom';
+    ctx.textAlign = 'left';
+    ctx.fillText('FIELD FOLIO', pad, h - pad);
+    ctx.textAlign = 'right';
+    ctx.fillText('SPEC. 2026', w - pad, h - pad);
     ctx.restore();
     return;
   }
 
   if (variant === 'field-compass') {
+    const dialBg = bgColor || '#f4eee0';
+    const ringCol = accentColor || '#2f4538';
+    const labelCol = textColor || '#243228';
+    const cx = w / 2;
+    const cy = h / 2;
+    const rx = w / 2;
+    const ry = h / 2;
+
+    // Circular dial matching DOM WidgetView `rounded-full border-2` 1:1
     ctx.save();
-    ctx.shadowColor = 'rgba(0,0,0,0.22)';
-    ctx.shadowBlur = 20;
-    ctx.shadowOffsetY = 8;
-    ctx.fillStyle = bgColor || '#efe7d6';
-    drawRoundedRect(ctx, 0, 0, w, h, 14);
+    ctx.shadowColor = 'rgba(24,30,24,0.18)';
+    ctx.shadowBlur = 24;
+    ctx.shadowOffsetY = 12;
+    ctx.fillStyle = dialBg;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, rx - 1, ry - 1, 0, 0, Math.PI * 2);
     ctx.fill();
-    ctx.strokeStyle = accentColor || '#3f5a44';
-    ctx.lineWidth = 1.8;
+    ctx.shadowColor = 'transparent';
+    ctx.strokeStyle = ringCol;
+    ctx.lineWidth = 2;
     ctx.stroke();
     ctx.restore();
 
-    const r = Math.min(34, h * 0.34);
-    const cx = 24 + r;
-    const cy = h / 2;
+    // Inner SVG-equivalent compass dial mapped cleanly inside padded box (16px padding, viewBox 160x160)
+    const pad = 16;
+    const innerSize = Math.max(24, Math.min(w - pad * 2, h - pad * 2));
+    const s = innerSize / 160;
+    const ox = cx - innerSize / 2;
+    const oy = cy - innerSize / 2;
+
     ctx.save();
-    ctx.strokeStyle = accentColor || '#3f5a44';
-    ctx.lineWidth = 1.8;
+    ctx.translate(ox, oy);
+    ctx.scale(s, s);
+
+    // Outer dashed ring (r=68)
+    ctx.strokeStyle = ringCol;
+    ctx.lineWidth = 1.4;
+    ctx.setLineDash([3, 4]);
     ctx.beginPath();
-    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.arc(80, 80, 68, 0, Math.PI * 2);
     ctx.stroke();
-    ctx.fillStyle = '#9e3b2e';
+    ctx.setLineDash([]);
+
+    // Inner fine ring (r=56, 50% opacity)
+    ctx.globalAlpha = 0.5;
+    ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.moveTo(cx, cy - r + 6);
-    ctx.lineTo(cx + 6, cy);
-    ctx.lineTo(cx - 6, cy);
-    ctx.closePath();
-    ctx.fill();
-    ctx.fillStyle = accentColor || '#3f5a44';
+    ctx.arc(80, 80, 56, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+
+    // North needle (filled)
+    ctx.fillStyle = ringCol;
     ctx.beginPath();
-    ctx.moveTo(cx, cy + r - 6);
-    ctx.lineTo(cx + 6, cy);
-    ctx.lineTo(cx - 6, cy);
+    ctx.moveTo(80, 18);
+    ctx.lineTo(89, 80);
+    ctx.lineTo(80, 72);
+    ctx.lineTo(71, 80);
     ctx.closePath();
     ctx.fill();
 
-    ctx.fillStyle = textColor || '#243025';
-    ctx.font = '700 16px "IBM Plex Mono", monospace';
-    ctx.fillText((title || 'N 07°14′ E').toUpperCase(), cx + r + 18, h * 0.4, w - cx - r - 30);
-    ctx.font = '500 13px "IBM Plex Mono", monospace';
-    ctx.globalAlpha = 0.78;
-    ctx.fillText(subtitle || dateText || 'FIELD SURVEY', cx + r + 18, h * 0.68, w - cx - r - 30);
+    // South needle (stroked)
+    ctx.strokeStyle = ringCol;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(80, 142);
+    ctx.lineTo(89, 80);
+    ctx.lineTo(80, 88);
+    ctx.lineTo(71, 80);
+    ctx.closePath();
+    ctx.stroke();
+
+    // Brass center pin
+    ctx.fillStyle = '#8b5e3c';
+    ctx.beginPath();
+    ctx.arc(80, 80, 4, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Cardinal points N / S / E / W
+    ctx.fillStyle = labelCol;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'alphabetic';
+    ctx.font = '700 13px "Courier Prime", monospace';
+    ctx.fillText('N', 80, 13);
+    ctx.globalAlpha = 0.7;
+    ctx.font = '400 11px "Courier Prime", monospace';
+    ctx.fillText('S', 80, 156);
+    ctx.fillText('E', 150, 84);
+    ctx.fillText('W', 10, 84);
+    ctx.restore();
+
+    // Compact bottom title badge matching `bottom-2 px-2 py-0.5 text-[10px]`
+    const badgeLabel = (title || 'FIELD 2026').toUpperCase();
+    ctx.save();
+    ctx.font = '700 10px "Courier Prime", monospace';
+    const textW = Math.min(w * 0.78, ctx.measureText(badgeLabel).width);
+    const pillW = textW + 16;
+    const pillH = 16;
+    const pillY = h - 8 - pillH;
+    ctx.fillStyle = dialBg;
+    ctx.fillRect(cx - pillW / 2, pillY, pillW, pillH);
+    ctx.fillStyle = labelCol;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(badgeLabel, cx, pillY + pillH / 2, pillW - 8);
+    ctx.restore();
+    return;
+  }
+
+  if (variant === 'expedition-pass') {
+    const isDark = isDarkHex(bgColor || '#f5eedc');
+    const ink = textColor || (isDark ? '#f2ecdd' : '#213328');
+    const stamp = accentColor || (isDark ? '#e6b29a' : '#9e422f');
+    const rule = isDark ? 'rgba(212,222,199,0.28)' : 'rgba(47,69,56,0.28)';
+    const stubW = 74;
+    const mainW = w - stubW;
+
+    ctx.save();
+    ctx.shadowColor = 'rgba(20,28,22,0.22)';
+    ctx.shadowBlur = 24;
+    ctx.shadowOffsetY = 10;
+    ctx.fillStyle = bgColor || '#f5eedc';
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = rule;
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(0.75, 0.75, w - 1.5, h - 1.5);
+    ctx.restore();
+
+    ctx.save();
+    ctx.fillStyle = isDark ? 'rgba(255,255,255,0.04)' : 'rgba(33,51,40,0.05)';
+    ctx.fillRect(mainW, 0, stubW, h);
+    ctx.strokeStyle = rule;
+    ctx.lineWidth = 2;
+    ctx.setLineDash([5, 4]);
+    ctx.beginPath();
+    ctx.moveTo(mainW, 4);
+    ctx.lineTo(mainW, h - 4);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    const padX = 20;
+    ctx.fillStyle = isDark ? '#18241d' : '#d6cbb5';
+    ctx.strokeStyle = '#b38b4d';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(padX + 8, 26, 7, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = stamp;
+    ctx.font = '700 11px "Courier Prime", monospace';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('EXPEDITION PERMIT', padX + 24, 26, mainW - padX * 2 - 90);
+    ctx.fillStyle = ink;
+    ctx.globalAlpha = 0.75;
+    ctx.textAlign = 'right';
+    ctx.fillText((dateText || 'NO. 2026').toUpperCase(), mainW - padX, 26);
+    ctx.globalAlpha = 1;
+
+    ctx.strokeStyle = rule;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(padX, 44);
+    ctx.lineTo(mainW - padX, 44);
+    ctx.stroke();
+
+    ctx.fillStyle = ink;
+    ctx.textAlign = 'left';
+    ctx.font = '700 22px "Fraunces", Georgia, serif';
+    ctx.fillText((title || 'HIGHLAND FIELD LOG').toUpperCase(), padX, h * 0.45, mainW - padX * 2);
+    if (subtitle) {
+      ctx.globalAlpha = 0.8;
+      ctx.font = '400 12.5px "Courier Prime", monospace';
+      ctx.fillText(subtitle, padX, h * 0.61, mainW - padX * 2);
+      ctx.globalAlpha = 1;
+    }
+
+    const footY = h - 42;
+    ctx.strokeStyle = rule;
+    ctx.beginPath();
+    ctx.moveTo(padX, footY - 8);
+    ctx.lineTo(mainW - padX, footY - 8);
+    ctx.stroke();
+
+    const passItems =
+      items.length > 0
+        ? items
+        : [
+            { label: 'ELEVATION', value: '1235 MDPL' },
+            { label: 'WEATHER', value: 'MISTY 17°C' },
+            { label: 'SECTOR', value: 'N 07° · E 112°' },
+          ];
+    const colW = (mainW - padX * 2) / 3;
+    passItems.slice(0, 3).forEach((it, i) => {
+      const x = padX + i * colW;
+      ctx.fillStyle = ink;
+      ctx.globalAlpha = 0.6;
+      ctx.font = '400 9px "Courier Prime", monospace';
+      ctx.fillText(it.label.toUpperCase(), x, footY + 4, colW - 8);
+      ctx.globalAlpha = 1;
+      ctx.font = '700 10.5px "Courier Prime", monospace';
+      ctx.fillText(it.value, x, footY + 18, colW - 8);
+    });
+
+    ctx.strokeStyle = stamp;
+    ctx.lineWidth = 1.2;
+    ctx.strokeRect(mainW + 14, 22, stubW - 28, 18);
+    ctx.fillStyle = stamp;
+    ctx.font = '700 9px "Courier Prime", monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText('PASS', mainW + stubW / 2, 31);
+
+    ctx.save();
+    ctx.translate(mainW + stubW / 2, h * 0.62);
+    ctx.rotate(-Math.PI / 2);
+    ctx.fillStyle = ink;
+    ctx.globalAlpha = 0.75;
+    ctx.font = '700 11px "Courier Prime", monospace';
+    ctx.fillText('FIELD · 26', 0, 0);
+    ctx.restore();
     ctx.restore();
     return;
   }
@@ -2329,121 +2813,172 @@ function drawWidgetElement(ctx: CanvasRenderingContext2D, el: WidgetElement) {
   }
 
   if (variant === 'vertical-obi') {
+    const obiBg = bgColor || '#d94832';
+    const obiFg = textColor || '#f6f0e4';
+    const obiBorder = accentColor || '#1e3a6d';
     ctx.save();
-    ctx.shadowColor = 'rgba(0,0,0,0.24)';
-    ctx.shadowBlur = 18;
-    ctx.shadowOffsetY = 8;
-    ctx.fillStyle = bgColor || '#1e356d';
+    ctx.shadowColor = 'rgba(24,28,44,0.22)';
+    ctx.shadowBlur = 24;
+    ctx.shadowOffsetY = 12;
+    ctx.fillStyle = obiBg;
     ctx.fillRect(0, 0, w, h);
     ctx.restore();
 
     ctx.save();
-    ctx.strokeStyle = accentColor || '#e04832';
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.moveTo(8, 12);
-    ctx.lineTo(w - 8, 12);
-    ctx.moveTo(8, h - 12);
-    ctx.lineTo(w - 8, h - 12);
-    ctx.stroke();
+    ctx.fillStyle = obiBorder;
+    ctx.fillRect(0, 0, w, 4);
+    ctx.fillRect(0, h - 4, w, 4);
 
+    // Top horizontal date tag
+    ctx.fillStyle = obiFg;
+    ctx.globalAlpha = 0.85;
+    ctx.font = '700 12px "Space Mono", monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    ctx.fillText((dateText || '26').toUpperCase(), w / 2, 20, w - 12);
+
+    // Vertical main title (writingMode: vertical-rl rotated 90deg clockwise)
+    ctx.save();
+    ctx.globalAlpha = 1;
     ctx.translate(w / 2, h / 2);
-    ctx.rotate(-Math.PI / 2);
-    ctx.fillStyle = textColor || '#f7f1e3';
-    ctx.font = '800 18px "Syne", sans-serif';
+    ctx.rotate(Math.PI / 2);
+    ctx.font = '800 22px "Bricolage Grotesque", sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText((title || 'TOKYO EDITION').toUpperCase(), 0, -9, h - 42);
-    ctx.fillStyle = accentColor || '#f59e0b';
-    ctx.font = '700 12px "Space Mono", monospace';
-    ctx.fillText((subtitle || dateText || 'ISSUE 20').toUpperCase(), 0, 12, h - 42);
+    ctx.fillText((title || 'TOKYO PRESS · EDITION').toUpperCase(), 0, 0, h - 96);
+    ctx.restore();
+
+    // Bottom open circle
+    ctx.globalAlpha = 0.8;
+    ctx.strokeStyle = obiFg;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(w / 2, h - 28, 7, 0, Math.PI * 2);
+    ctx.stroke();
     ctx.restore();
     return;
   }
 
   if (variant === 'drafting-scale') {
-    const isDark = isDarkHex(bgColor || '#f4f4f2');
-    const ink = textColor || (isDark ? '#efede7' : '#141518');
+    const isDark = isDarkHex(bgColor || '#f0eee8');
+    const ink = textColor || (isDark ? '#efede7' : '#18191c');
     ctx.save();
-    ctx.shadowColor = 'rgba(0,0,0,0.22)';
-    ctx.shadowBlur = 16;
-    ctx.shadowOffsetY = 6;
-    ctx.fillStyle = bgColor || '#f4f4f2';
+    ctx.fillStyle = bgColor || '#f0eee8';
     ctx.fillRect(0, 0, w, h);
     ctx.strokeStyle = ink;
-    ctx.lineWidth = 2;
-    ctx.strokeRect(1, 1, w - 2, h - 2);
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(0.75, 0.75, w - 1.5, h - 1.5);
     ctx.restore();
 
     ctx.save();
-    ctx.strokeStyle = ink;
-    ctx.lineWidth = 1.5;
-    for (let x = 14; x < w - 14; x += 12) {
-      const tall = (x - 14) % 48 === 0;
-      ctx.beginPath();
-      ctx.moveTo(x, 2);
-      ctx.lineTo(x, tall ? 18 : 10);
-      ctx.stroke();
-    }
+    const padX = 16;
+    ctx.font = '700 11px "IBM Plex Mono", monospace';
+    ctx.textBaseline = 'top';
+    ctx.textAlign = 'left';
+    ctx.fillStyle = accentColor || '#d12c20';
+    ctx.fillText((title || 'SCALE 1:100').toUpperCase(), padX, 10, w * 0.38);
     ctx.fillStyle = ink;
-    ctx.font = '700 13px "JetBrains Mono", monospace';
-    ctx.textBaseline = 'bottom';
-    ctx.fillText((title || 'SCALE 1:20').toUpperCase(), 14, h - 10, w * 0.55);
-    ctx.fillStyle = accentColor || (isDark ? '#ff5b4d' : '#e03121');
+    ctx.textAlign = 'center';
+    ctx.fillText((subtitle || 'SWISS GRID · MM').toUpperCase(), w / 2, 10, w * 0.38);
     ctx.textAlign = 'right';
-    ctx.fillText((dateText || 'MM / ISO').toUpperCase(), w - 14, h - 10);
+    ctx.fillText((dateText || 'FIG. 20').toUpperCase(), w - padX, 10, w * 0.28);
+
+    // Bottom 24 ruler ticks matching DOM WidgetView
+    const ticks = 24;
+    const baseY = h - 8;
+    const ruleY = baseY - 24;
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(padX, ruleY);
+    ctx.lineTo(w - padX, ruleY);
+    ctx.stroke();
+
+    ctx.fillStyle = ink;
+    for (let i = 0; i < ticks; i++) {
+      const tx = padX + (i / (ticks - 1)) * (w - padX * 2);
+      const th = i % 5 === 0 ? 20 : i % 2 === 0 ? 12 : 7;
+      ctx.fillRect(tx - 0.75, baseY - th, 1.5, th);
+    }
     ctx.restore();
     return;
   }
 
   if (variant === 'spec-table') {
-    const isDark = isDarkHex(bgColor || '#faf9f5');
-    const ink = textColor || (isDark ? '#efede7' : '#141518');
-    const rule = isDark ? 'rgba(240, 238, 232, 0.22)' : 'rgba(20, 21, 24, 0.16)';
+    const isDark = isDarkHex(bgColor || '#f2f0ea');
+    const ink = textColor || (isDark ? '#efede7' : '#18191c');
+    const rule = isDark ? 'rgba(240, 238, 232, 0.22)' : 'rgba(24, 25, 28, 0.20)';
+    const acc = accentColor || (isDark ? '#ff5b4d' : '#d12c20');
     ctx.save();
-    ctx.shadowColor = 'rgba(0,0,0,0.2)';
-    ctx.shadowBlur = 18;
-    ctx.shadowOffsetY = 8;
-    ctx.fillStyle = bgColor || '#faf9f5';
+    ctx.shadowColor = 'rgba(0,0,0,0.16)';
+    ctx.shadowBlur = 22;
+    ctx.shadowOffsetY = 10;
+    ctx.fillStyle = bgColor || '#f2f0ea';
     ctx.fillRect(0, 0, w, h);
-    ctx.strokeStyle = isDark ? 'rgba(240, 238, 232, 0.34)' : '#141518';
-    ctx.lineWidth = 2;
-    ctx.strokeRect(1, 1, w - 2, h - 2);
+    ctx.strokeStyle = rule;
+    ctx.lineWidth = 1;
+    ctx.strokeRect(0.5, 0.5, w - 1, h - 1);
+    ctx.fillStyle = acc;
+    ctx.fillRect(0, 0, w, 4);
     ctx.restore();
 
     ctx.save();
-    ctx.fillStyle = isDark ? '#161a21' : '#141518';
-    ctx.fillRect(0, 0, w, 34);
-    ctx.fillStyle = '#faf9f5';
-    ctx.font = '700 13px "JetBrains Mono", monospace';
-    ctx.textBaseline = 'middle';
-    ctx.fillText((title || 'SPECIFICATION').toUpperCase(), 14, 17, w - 50);
-    ctx.fillStyle = accentColor || (isDark ? '#ff5b4d' : '#e03121');
-    ctx.fillRect(w - 34, 0, 34, 34);
+    const pad = 16;
+    ctx.fillStyle = ink;
+    ctx.font = '700 13px "IBM Plex Mono", monospace';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.fillText((title || 'INDEX SPEC').toUpperCase(), pad, pad + 2, w - pad * 2 - 70);
+    ctx.fillStyle = acc;
+    ctx.font = '700 11px "IBM Plex Mono", monospace';
+    ctx.textAlign = 'right';
+    ctx.fillText((dateText || 'REV. 20').toUpperCase(), w - pad, pad + 3);
 
-    const rows = items.length > 0 ? items : [
-      { label: 'SERIES', value: subtitle || 'SWISS' },
-      { label: 'DATE', value: dateText || '2026' },
-    ];
-    let ry = 56;
-    rows.slice(0, 5).forEach((row) => {
-      if (ry > h - 12) return;
-      ctx.fillStyle = isDark ? 'rgba(240, 238, 232, 0.72)' : '#52525b';
-      ctx.font = '600 12px "JetBrains Mono", monospace';
-      ctx.textAlign = 'left';
-      ctx.fillText(row.label.toUpperCase(), 14, ry, w * 0.45);
+    ctx.strokeStyle = rule;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(pad, pad + 24);
+    ctx.lineTo(w - pad, pad + 24);
+    ctx.stroke();
+
+    const rows =
+      items.length > 0
+        ? items
+        : [
+            { label: 'SERIES', value: 'ARCHIVE 2026' },
+            { label: 'FORMAT', value: '1080 × 1350' },
+            { label: 'SYSTEM', value: '5:7 ASYMMETRIC' },
+            { label: 'STATUS', value: 'VERIFIED' },
+          ];
+    let ry = pad + 36;
+    rows.slice(0, 5).forEach((row, idx) => {
+      if (ry > h - 22) return;
+      if (idx > 0) {
+        ctx.strokeStyle = rule;
+        ctx.beginPath();
+        ctx.moveTo(pad, ry - 6);
+        ctx.lineTo(w - pad, ry - 6);
+        ctx.stroke();
+      }
       ctx.fillStyle = ink;
-      ctx.font = '700 13px "DM Sans", sans-serif';
+      ctx.globalAlpha = 0.75;
+      ctx.font = '400 12px "IBM Plex Mono", monospace';
+      ctx.textAlign = 'left';
+      ctx.fillText(row.label.toUpperCase(), pad, ry, w * 0.45);
+      ctx.globalAlpha = 1;
+      ctx.font = '700 12px "IBM Plex Mono", monospace';
       ctx.textAlign = 'right';
-      ctx.fillText(row.value, w - 14, ry, w * 0.5);
-      ctx.strokeStyle = rule;
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(14, ry + 14);
-      ctx.lineTo(w - 14, ry + 14);
-      ctx.stroke();
-      ry += 30;
+      ctx.fillText(row.value, w - pad, ry, w * 0.5);
+      ry += 28;
     });
+    if (subtitle) {
+      ctx.globalAlpha = 0.75;
+      ctx.fillStyle = ink;
+      ctx.font = '400 11px "IBM Plex Mono", monospace';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'bottom';
+      ctx.fillText(subtitle, pad, h - pad, w - pad * 2);
+    }
     ctx.restore();
     return;
   }
@@ -2501,7 +3036,8 @@ function drawWidgetElement(ctx: CanvasRenderingContext2D, el: WidgetElement) {
 }
 
 function drawTextElement(ctx: CanvasRenderingContext2D, el: TextElement) {
-  const { variant, content, width: w, height: h, fontFamily, fontSize, fontWeight, color, bgColor, strokeColor, align, lineHeight = 1.12, seed = 707 } = el;
+  const { variant, content, width: w, height: h, fontFamily, fontSize, fontWeight, color, bgColor, strokeColor, align, letterSpacing = 0, lineHeight = 1.08, seed = 707 } = el;
+  const ctxWithSpacing = ctx as CanvasRenderingContext2D & { letterSpacing?: string };
 
   if (variant === 'ransom-note') {
     const rand = mulberry32(seed);
@@ -2561,8 +3097,11 @@ function drawTextElement(ctx: CanvasRenderingContext2D, el: TextElement) {
 
   ctx.save();
   ctx.font = `${fontWeight} ${fontSize}px ${fontFamily}`;
+  if (typeof ctxWithSpacing.letterSpacing === 'string' && letterSpacing !== 0) {
+    ctxWithSpacing.letterSpacing = `${letterSpacing}px`;
+  }
   ctx.textBaseline = 'middle';
-  const anchorX = align === 'left' ? 8 : align === 'right' ? w - 8 : w / 2;
+  const anchorX = align === 'left' ? 0 : align === 'right' ? w : w / 2;
   ctx.textAlign = align;
 
   if (variant === 'tape-label') {
@@ -2679,13 +3218,17 @@ function drawTextElement(ctx: CanvasRenderingContext2D, el: TextElement) {
 
   if (variant === 'editorial-pullquote') {
     ctx.save();
-    ctx.fillStyle = strokeColor || '#a78b53';
-    ctx.fillRect(6, 12, 4, h - 24);
+    if (bgColor && bgColor !== 'transparent') {
+      ctx.fillStyle = bgColor;
+      ctx.fillRect(0, 0, w, h);
+    }
+    ctx.fillStyle = strokeColor || '#a68754';
+    ctx.fillRect(0, 0, 3, h);
     ctx.font = `italic ${fontWeight} ${fontSize}px ${fontFamily}`;
     ctx.fillStyle = color;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
-    wrapText(ctx, `“${content}”`, 24, 16, w - 34, fontSize * (lineHeight || 1.25));
+    wrapText(ctx, `“${content}”`, 20, 14, w - 38, fontSize * (lineHeight || 1.38));
     ctx.restore();
     ctx.restore();
     return;
@@ -2714,21 +3257,24 @@ function drawTextElement(ctx: CanvasRenderingContext2D, el: TextElement) {
     return;
   }
 
-  // Standard
-  ctx.shadowColor = strokeColor || 'rgba(0,0,0,0.28)';
-  ctx.shadowBlur = 14;
-  ctx.shadowOffsetY = 3;
+  // Standard (1:1 parity with TextView.tsx)
+  ctx.shadowColor = strokeColor || 'rgba(0,0,0,0.45)';
+  ctx.shadowBlur = 16;
+  ctx.shadowOffsetY = 4;
   ctx.fillStyle = color;
   lines.forEach((line, i) => {
-    ctx.fillText(line, anchorX, startY + i * lineH, w - 16);
+    ctx.fillText(line, anchorX, startY + i * lineH);
   });
   ctx.restore();
 }
 
 function buildStickerSvgString(el: StickerElement): string {
   const { variant, width: w, height: h, color, secondaryColor = '#141518' } = el;
-  const wrap = (inner: string, vb = '0 0 140 140') =>
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="${vb}">${inner}</svg>`;
+  // Rasterize SVGs at 2x Retina pixel dimensions so Ultra HD 2x (2160x2700) exports stay vector-razor-sharp!
+  const rw = Math.max(2, Math.round(w * 2));
+  const rh = Math.max(2, Math.round(h * 2));
+  const wrap = (inner: string, vb = '0 0 140 140', stretch = false) =>
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${rw}" height="${rh}" viewBox="${vb}"${stretch ? ' preserveAspectRatio="none"' : ''}>${inner}</svg>`;
 
   switch (variant) {
     case 'critter-peek':
@@ -2746,19 +3292,20 @@ function buildStickerSvgString(el: StickerElement): string {
     case 'wavy-contour':
       return wrap(
         `<g fill="none" stroke="${color}" stroke-linecap="round" stroke-linejoin="round"><path d="M 10 112 C 32 108, 42 74, 68 76 C 92 78, 96 116, 124 114 C 154 112, 162 24, 198 22 C 234 20, 238 96, 272 98 C 304 100, 314 54, 344 56 C 374 58, 384 108, 412 102" stroke-width="10"/><path d="M 164 38 C 176 14, 214 10, 232 34 M 316 44 C 334 32, 358 34, 372 48" stroke-width="4.5" stroke-opacity="0.85"/></g>`,
-        '0 0 420 150'
+        '0 0 420 150',
+        true
       );
     case 'chalk-rays': {
       const rays = [
         [200,185,12,112,13],[200,185,36,46,15],[200,185,96,14,14],[200,185,162,6,16],
         [200,185,236,8,15],[200,185,302,18,14],[200,185,360,52,15],[200,185,392,118,12],
       ].map(([x1,y1,x2,y2,sw]) => `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${color}" stroke-width="${sw}" stroke-linecap="round" stroke-opacity="0.88"/>`).join('');
-      return wrap(rays, '0 0 400 200');
+      return wrap(rays, '0 0 400 200', true);
     }
     case 'dotted-star-trail': {
       const stars = [[24,92],[66,66],[116,46],[170,34],[226,32],[280,42],[330,62],[374,88]]
         .map(([x,y]) => `<g transform="translate(${x},${y})"><path d="M 0 -9 L 2.6 -2.6 L 9 0 L 2.6 2.6 L 0 9 L -2.6 2.6 L -9 0 L -2.6 -2.6 Z" fill="${color}"/></g>`).join('');
-      return wrap(`<path d="M 18 96 Q 200 10 382 92" fill="none" stroke="${color}" stroke-width="1.8" stroke-dasharray="4 10" stroke-opacity="0.55"/>${stars}`, '0 0 400 120');
+      return wrap(`<path d="M 18 96 Q 200 10 382 92" fill="none" stroke="${color}" stroke-width="1.8" stroke-dasharray="4 10" stroke-opacity="0.55"/>${stars}`, '0 0 400 120', true);
     }
     case 'chalk-spiral':
       return wrap(`<g fill="none" stroke="${color}" stroke-width="5.5" stroke-linecap="round"><path d="M 68 68 C 68 56, 84 56, 84 70 C 84 88, 52 92, 48 72 C 44 46, 84 32, 104 54 C 122 76, 104 114, 68 114 C 34 114, 18 82, 26 48"/><circle cx="114" cy="28" r="5.5" fill="${color}" stroke="none"/><circle cx="26" cy="112" r="4" fill="${color}" stroke="none"/></g>`);
@@ -2888,46 +3435,47 @@ function buildStickerSvgString(el: StickerElement): string {
     }
     case 'brass-rule':
       return wrap(
-        `<g stroke="${color || '#a78b53'}" fill="${color || '#a78b53'}"><line x1="8" y1="20" x2="272" y2="20" stroke-width="2"/><polygon points="140,11 149,20 140,29 131,20"/><circle cx="14" cy="20" r="3"/><circle cx="266" cy="20" r="3"/></g>`,
-        '0 0 280 40'
+        `<g fill="none" stroke="${color || '#a68754'}" stroke-width="2.2"><line x1="6" y1="70" x2="134" y2="70"/><polygon points="70,62 78,70 70,78 62,70" fill="${color || '#a68754'}"/><circle cx="14" cy="70" r="3" fill="${color || '#a68754'}"/><circle cx="126" cy="70" r="3" fill="${color || '#a68754'}"/></g>`
       );
     case 'museum-seal':
       return wrap(
-        `<g fill="none" stroke="${color || '#8c6f3e'}"><circle cx="70" cy="70" r="58" stroke-width="2.5"/><circle cx="70" cy="70" r="46" stroke-width="1.2" stroke-dasharray="4 4"/><polygon points="70,32 78,62 108,70 78,78 70,108 62,78 32,70 62,62" fill="${color || '#8c6f3e'}" fill-opacity="0.2" stroke-width="1.8"/></g>`
+        `<g fill="none" stroke="${color || '#a68754'}"><circle cx="70" cy="70" r="56" stroke-width="1.6"/><circle cx="70" cy="70" r="46" stroke-width="1" stroke-dasharray="3 3"/><line x1="36" y1="70" x2="104" y2="70" stroke-width="1.2"/><text x="70" y="61" text-anchor="middle" font-size="13" font-weight="600" letter-spacing="3" fill="${color || '#a68754'}" font-family="monospace" stroke="none">ATELIER</text><text x="70" y="88" text-anchor="middle" font-size="12" letter-spacing="2.5" fill="${color || '#a68754'}" font-family="monospace" stroke="none">ED. 2026</text></g>`
       );
     case 'botanical-fern':
       return wrap(
-        `<g fill="none" stroke="${color || '#3f5a44'}" stroke-linecap="round" stroke-linejoin="round"><path d="M 70 132 C 66 96, 72 52, 74 12" stroke-width="3"/><path d="M 70 110 C 46 104, 34 94, 24 88 M 70 108 C 94 102, 108 92, 118 84 M 70 86 C 46 80, 34 70, 26 62 M 71 84 C 94 78, 106 68, 114 60 M 72 62 C 52 56, 42 46, 36 40 M 72 60 C 92 54, 102 44, 108 38 M 73 40 C 58 34, 52 28, 48 22 M 73 38 C 86 32, 94 26, 98 20" stroke-width="2.4"/></g>`
+        `<g fill="none" stroke="${color || '#2f4538'}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M 24 126 C 46 92, 74 56, 114 18"/><path d="M 42 104 C 28 94, 24 82, 34 78 M 42 104 C 58 106, 70 98, 72 90"/><path d="M 58 84 C 42 74, 38 60, 48 56 M 58 84 C 76 84, 88 76, 90 68"/><path d="M 74 64 C 60 54, 56 42, 66 38 M 74 64 C 92 64, 102 56, 104 48"/><path d="M 92 44 C 80 36, 78 26, 86 24 M 92 44 C 106 44, 114 38, 116 32"/></g>`
       );
     case 'botanical-leaf':
       return wrap(
-        `<g fill="none" stroke="${color || '#4d6a52'}" stroke-linecap="round" stroke-linejoin="round"><path d="M 32 118 C 36 68, 66 28, 112 20 C 106 68, 76 108, 32 118 Z" fill="${color || '#4d6a52'}" fill-opacity="0.14" stroke-width="3"/><path d="M 22 128 C 46 104, 78 64, 110 22" stroke-width="2.4"/><path d="M 52 94 L 46 72 M 68 74 L 62 52 M 84 54 L 78 38 M 62 84 L 84 82 M 76 66 L 96 64" stroke-width="1.8"/></g>`
+        `<g fill="none" stroke="${color || '#2f4538'}" stroke-width="2.2" stroke-linecap="round"><path d="M 24 118 C 30 62, 68 26, 118 22 C 114 74, 78 112, 24 118 Z" fill="${secondaryColor || '#5b7261'}" fill-opacity="0.14"/><path d="M 18 124 L 114 26"/><path d="M 48 94 L 46 68 M 66 76 L 64 50 M 84 58 L 82 38" stroke-width="1.5"/><path d="M 48 94 L 74 92 M 66 76 L 92 74 M 84 58 L 104 56" stroke-width="1.5"/></g>`
       );
     case 'compass-rose':
       return wrap(
-        `<g fill="none" stroke="${color || '#3f5a44'}"><circle cx="70" cy="70" r="52" stroke-width="2"/><polygon points="70,12 80,60 128,70 80,80 70,128 60,80 12,70 60,60" fill="${color || '#3f5a44'}" fill-opacity="0.18" stroke-width="2"/><circle cx="70" cy="70" r="6" fill="${secondaryColor || '#9e3b2e'}" stroke="none"/></g>`
+        `<g fill="none" stroke="${color || '#2f4538'}" stroke-width="1.8"><circle cx="70" cy="70" r="46" stroke-dasharray="3 4"/><polygon points="70,12 79,61 128,70 79,79 70,128 61,79 12,70 61,61" fill="${color || '#2f4538'}" fill-opacity="0.12"/><polygon points="70,18 76,70 64,70" fill="${color || '#2f4538'}"/><circle cx="70" cy="70" r="4" fill="${secondaryColor || '#8b5e3c'}" stroke="none"/></g>`
       );
-    case 'scale-ruler':
-      return wrap(
-        `<g stroke="${color || '#2c362e'}" fill="none"><rect x="6" y="10" width="268" height="24" stroke-width="2"/><path d="M 26 10 V 22 M 46 10 V 18 M 66 10 V 26 M 86 10 V 18 M 106 10 V 22 M 126 10 V 18 M 146 10 V 26 M 166 10 V 18 M 186 10 V 22 M 206 10 V 18 M 226 10 V 26 M 246 10 V 18" stroke-width="1.8"/></g>`,
-        '0 0 280 44'
-      );
+    case 'scale-ruler': {
+      const ticks = Array.from({ length: 13 }, (_, i) => {
+        const x = 10 + i * 10;
+        const th = i % 4 === 0 ? 22 : i % 2 === 0 ? 14 : 8;
+        return `<line x1="${x}" y1="${74 - th}" x2="${x}" y2="74"/>`;
+      }).join('');
+      return wrap(`<g fill="none" stroke="${color || '#2f4538'}" stroke-width="1.8"><line x1="8" y1="74" x2="132" y2="74"/>${ticks}</g>`);
+    }
     case 'riso-crop-marks':
       return wrap(
-        `<g fill="none" stroke="${color || '#1e356d'}" stroke-width="2.6"><path d="M 10 34 H 34 V 10 M 106 10 V 34 H 130 M 130 106 H 106 V 130 M 34 130 V 106 H 10"/><circle cx="70" cy="70" r="14" stroke="${secondaryColor || '#e04832'}"/><line x1="48" y1="70" x2="92" y2="70" stroke="${secondaryColor || '#e04832'}"/><line x1="70" y1="48" x2="70" y2="92" stroke="${secondaryColor || '#e04832'}"/></g>`
+        `<g fill="none" stroke-width="2.4" stroke-linecap="square"><path d="M 14 40 V 14 H 40 M 100 14 H 126 V 40 M 126 100 V 126 H 100 M 40 126 H 14 V 100" stroke="${color || '#1e3a6d'}"/><path d="M 56 70 H 84 M 70 56 V 84" stroke="${secondaryColor || '#d94832'}"/><circle cx="70" cy="70" r="10" stroke="${secondaryColor || '#d94832'}" stroke-width="1.8"/></g>`
       );
     case 'riso-halftone-orb':
       return wrap(
-        `<g><circle cx="64" cy="64" r="46" fill="${color || '#1e356d'}" fill-opacity="0.82"/><circle cx="80" cy="78" r="42" fill="${secondaryColor || '#e04832'}" fill-opacity="0.68"/></g>`
+        `<g><circle cx="64" cy="64" r="46" fill="${color || '#d94832'}" fill-opacity="0.82"/><circle cx="78" cy="76" r="44" fill="none" stroke="${secondaryColor || '#1e3a6d'}" stroke-width="3.5" stroke-dasharray="6 5"/><circle cx="78" cy="76" r="24" fill="${secondaryColor || '#1e3a6d'}" fill-opacity="0.22"/></g>`
       );
     case 'swiss-crosshair':
       return wrap(
-        `<g fill="none" stroke="${color || '#141518'}" stroke-width="2.4"><circle cx="70" cy="70" r="42"/><line x1="70" y1="8" x2="70" y2="132"/><line x1="8" y1="70" x2="132" y2="70"/><circle cx="70" cy="70" r="6" fill="${secondaryColor || '#e03121'}" stroke="none"/></g>`
+        `<g fill="none" stroke="${color || '#d12c20'}" stroke-width="2.5"><line x1="70" y1="10" x2="70" y2="130"/><line x1="10" y1="70" x2="130" y2="70"/><circle cx="70" cy="70" r="26" stroke="${secondaryColor || '#18191c'}" stroke-width="2"/><rect x="64" y="64" width="12" height="12" fill="${color || '#d12c20'}" stroke="none"/></g>`
       );
     case 'swiss-axis-arrow':
       return wrap(
-        `<g fill="none" stroke="${color || '#141518'}" stroke-width="3" stroke-linecap="square"><line x1="12" y1="22" x2="218" y2="22"/><polyline points="198,8 218,22 198,36"/><rect x="12" y="14" width="16" height="16" fill="${secondaryColor || '#e03121'}" stroke="none"/></g>`,
-        '0 0 240 44'
+        `<g fill="none" stroke="${color || '#18191c'}" stroke-width="3" stroke-linecap="square"><line x1="12" y1="70" x2="122" y2="70"/><polyline points="98,48 124,70 98,92" stroke="${secondaryColor || '#d12c20'}" stroke-width="3.5"/><line x1="12" y1="54" x2="12" y2="86"/></g>`
       );
     case 'monolith-arch-line':
       return wrap(
@@ -2982,6 +3530,38 @@ function buildStickerSvgString(el: StickerElement): string {
     case 'swiss-angle-arc':
       return wrap(
         `<g fill="none" stroke="${color || '#18191c'}" stroke-width="2.2" stroke-linecap="square"><path d="M 24 116 L 24 24"/><path d="M 24 116 L 116 116"/><path d="M 24 44 A 72 72 0 0 1 96 116" stroke="${secondaryColor || '#b82218'}" stroke-width="2.4"/><path d="M 24 68 A 48 48 0 0 1 72 116" stroke-width="1.2" stroke-dasharray="4 4"/><line x1="24" y1="116" x2="86" y2="54" stroke-width="1.6"/><text x="86" y="46" font-size="13" font-weight="700" fill="${secondaryColor || '#b82218'}" font-family="monospace" stroke="none">45°</text></g>`
+      );
+    case 'herbarium-vellum-scrap':
+      return wrap(
+        `<g><path d="M 10 18 L 128 14 L 132 42 L 126 68 L 134 98 L 124 126 L 14 128 L 8 92 L 14 54 Z" fill="${secondaryColor || '#f4ede0'}" fill-opacity="0.52" stroke="${color || '#213328'}" stroke-opacity="0.34" stroke-width="1.2"/><rect x="20" y="28" width="96" height="86" fill="none" stroke="${color || '#213328'}" stroke-opacity="0.28" stroke-width="0.9" stroke-dasharray="4 3"/><line x1="20" y1="56" x2="116" y2="56" stroke="${color || '#213328'}" stroke-opacity="0.16" stroke-width="0.8"/><line x1="20" y1="84" x2="116" y2="84" stroke="${color || '#213328'}" stroke-opacity="0.16" stroke-width="0.8"/><rect x="44" y="6" width="52" height="16" rx="1" fill="#e5d9c3" fill-opacity="0.78" transform="rotate(-3 70 14)"/></g>`
+      );
+    case 'herbarium-expedition-stamp':
+      return wrap(
+        `<g fill="none" stroke="${color || '#9e422f'}"><circle cx="70" cy="70" r="56" stroke-width="2.4" stroke-opacity="0.86"/><circle cx="70" cy="70" r="47" stroke-width="1.2" stroke-dasharray="3 3" stroke-opacity="0.72"/><rect x="16" y="54" width="108" height="32" fill="${secondaryColor || '#f5eee0'}" fill-opacity="0.88" stroke="${color || '#9e422f'}" stroke-width="1.6"/><text x="70" y="68" text-anchor="middle" font-size="11.5" font-weight="800" letter-spacing="2.2" fill="${color || '#9e422f'}" font-family="monospace" stroke="none">FIELD LOG</text><text x="70" y="81" text-anchor="middle" font-size="9.5" font-weight="700" letter-spacing="2" fill="${color || '#9e422f'}" font-family="monospace" stroke="none">ELEV · 2026</text><text x="70" y="38" text-anchor="middle" font-size="9" font-weight="700" letter-spacing="2.6" fill="${color || '#9e422f'}" font-family="monospace" stroke="none">ARCHIVE</text><text x="70" y="109" text-anchor="middle" font-size="9" font-weight="700" letter-spacing="2.4" fill="${color || '#9e422f'}" font-family="monospace" stroke="none">VERIFIED</text></g>`
+      );
+    case 'herbarium-topo-badge':
+      return wrap(
+        `<g><path d="M 14 16 L 126 12 L 130 124 L 12 128 Z" fill="${secondaryColor || '#efe5cf'}" fill-opacity="0.92" stroke="${color || '#213328'}" stroke-width="1.6"/><g fill="none" stroke="${color || '#213328'}" stroke-linecap="round"><path d="M 24 72 C 30 34, 72 22, 104 38 C 122 48, 122 86, 100 106 C 74 124, 28 112, 24 72 Z" stroke-width="1.2" opacity="0.55"/><path d="M 38 72 C 42 46, 72 38, 94 50 C 108 58, 108 82, 92 94 C 72 108, 40 98, 38 72 Z" stroke-width="1.4" opacity="0.78"/><path d="M 52 72 C 56 58, 72 52, 84 60 C 92 66, 92 78, 82 84 C 70 92, 54 84, 52 72 Z" stroke-width="1.5"/><path d="M 22 114 Q 48 94, 70 72" stroke="#9e422f" stroke-width="2.2" stroke-dasharray="4 4"/></g><polygon points="70,63 77,76 63,76" fill="#9e422f"/><text x="22" y="29" font-size="8.5" font-weight="700" letter-spacing="1.6" fill="${color || '#213328'}" font-family="monospace">TOPO · 1235M</text></g>`
+      );
+    case 'herbarium-dried-sprig':
+      return wrap(
+        `<g><ellipse cx="72" cy="70" rx="44" ry="52" transform="rotate(-18 72 70)" fill="${secondaryColor || '#9e422f'}" fill-opacity="0.16"/><ellipse cx="64" cy="84" rx="28" ry="34" transform="rotate(24 64 84)" fill="${color || '#213328'}" fill-opacity="0.13"/><g fill="none" stroke="${color || '#213328'}" stroke-linecap="round" stroke-linejoin="round"><path d="M 30 128 C 48 96, 68 62, 108 18" stroke-width="2.6"/><path d="M 50 98 C 30 88, 22 72, 34 62 C 46 70, 52 84, 50 98 Z" fill="${color || '#213328'}" fill-opacity="0.22" stroke-width="1.8"/><path d="M 64 78 C 86 78, 102 68, 100 54 C 84 56, 72 66, 64 78 Z" fill="${color || '#213328'}" fill-opacity="0.22" stroke-width="1.8"/><path d="M 76 58 C 58 46, 54 30, 66 22 C 76 32, 80 46, 76 58 Z" fill="${secondaryColor || '#9e422f'}" fill-opacity="0.28" stroke-width="1.8"/><path d="M 90 40 C 106 38, 118 28, 114 18 C 102 22, 94 30, 90 40 Z" fill="${secondaryColor || '#9e422f'}" fill-opacity="0.28" stroke-width="1.7"/><circle cx="46" cy="54" r="4.2" fill="#9e422f" stroke="none"/><circle cx="96" cy="84" r="3.8" fill="#9e422f" stroke="none"/><circle cx="88" cy="92" r="2.8" fill="#9e422f" stroke="none"/></g></g>`
+      );
+    case 'herbarium-kraft-swatch':
+      return wrap(
+        `<g><path d="M 10 26 L 122 20 L 128 112 L 16 118 L 12 76 Z" fill="#cfb691" fill-opacity="0.92" stroke="#8a6c46" stroke-width="1.3"/><path d="M 24 38 L 118 42 L 114 98 L 20 94 Z" fill="${secondaryColor || '#f2ead8'}" fill-opacity="0.88" stroke="${color || '#213328'}" stroke-opacity="0.32" stroke-width="1"/><line x1="30" y1="58" x2="104" y2="60" stroke="${color || '#213328'}" stroke-opacity="0.24" stroke-width="1.2"/><line x1="30" y1="74" x2="94" y2="76" stroke="${color || '#213328'}" stroke-opacity="0.24" stroke-width="1.2"/><circle cx="70" cy="34" r="7.5" fill="#c79e54" stroke="#755622" stroke-width="1.6"/><circle cx="68" cy="32" r="2.2" fill="#f7e7ba"/></g>`
+      );
+    case 'herbarium-trail-tag':
+      return wrap(
+        `<g><path d="M 38 14 C 54 4, 82 6, 86 24" fill="none" stroke="#9e8462" stroke-width="2.2" stroke-linecap="round"/><path d="M 46 22 L 94 22 L 114 44 L 114 128 L 26 128 L 26 44 Z" fill="${secondaryColor || '#f3ead7'}" stroke="${color || '#213328'}" stroke-width="1.8"/><circle cx="70" cy="38" r="7" fill="#c59c52" stroke="#6f521f" stroke-width="1.6"/><circle cx="70" cy="38" r="3" fill="${color || '#213328'}" fill-opacity="0.35"/><line x1="38" y1="58" x2="102" y2="58" stroke="${color || '#213328'}" stroke-opacity="0.36" stroke-width="1.1"/><text x="70" y="78" text-anchor="middle" font-size="10.5" font-weight="700" letter-spacing="2" fill="${color || '#213328'}" font-family="monospace">SPECIMEN</text><text x="70" y="96" text-anchor="middle" font-size="13" font-weight="800" letter-spacing="1.6" fill="#9e422f" font-family="monospace">NO. 026</text><line x1="38" y1="108" x2="102" y2="108" stroke="${color || '#213328'}" stroke-opacity="0.36" stroke-width="1.1" stroke-dasharray="3 3"/></g>`
+      );
+    case 'herbarium-ink-arrow':
+      return wrap(
+        `<g fill="none" stroke="${color || '#213328'}" stroke-linecap="round" stroke-linejoin="round"><path d="M 16 108 C 26 52, 68 32, 118 46" stroke-width="3.6"/><path d="M 98 30 L 122 47 L 98 62" stroke-width="3.6"/><path d="M 38 30 L 41 38 L 49 41 L 41 44 L 38 52 L 35 44 L 27 41 L 35 38 Z" fill="${secondaryColor || '#9e422f'}" stroke="none"/><circle cx="56" cy="24" r="2.6" fill="${secondaryColor || '#9e422f'}" stroke="none"/></g>`
+      );
+    case 'herbarium-pinned-note':
+      return wrap(
+        `<g><path d="M 10 38 L 130 34 L 128 106 L 12 108 Z" fill="${secondaryColor || '#f6efe0'}" stroke="${color || '#213328'}" stroke-opacity="0.45" stroke-width="1.4"/><line x1="20" y1="58" x2="118" y2="58" stroke="${color || '#213328'}" stroke-opacity="0.22" stroke-width="1"/><text x="20" y="52" font-size="9" font-weight="700" letter-spacing="1.8" fill="#9e422f" font-family="monospace">TRAIL LOG</text><text x="20" y="76" font-size="11.5" font-weight="700" letter-spacing="1.2" fill="${color || '#213328'}" font-family="monospace">07°S · 112°E</text><text x="20" y="94" font-size="9" letter-spacing="1.4" fill="${color || '#213328'}" fill-opacity="0.72" font-family="monospace">SAVED IN FIELD</text><circle cx="70" cy="34" r="8" fill="#9e422f" stroke="#5d2318" stroke-width="1.4"/><circle cx="67.5" cy="31.5" r="2.4" fill="#f5d5c8" fill-opacity="0.75"/></g>`
       );
     default:
       return wrap(`<circle cx="70" cy="70" r="36" fill="${color}"/>`);
@@ -3169,6 +3749,8 @@ export async function renderSlideToCanvas(
   canvas.height = Math.round(slideH * scale);
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('Canvas 2D context tidak tersedia');
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
 
   const imgCache = options?.preloadedImages ?? (await preloadSceneImages(project, mediaMap));
   const activeOrnamentLevel = project.ornamentLevel ?? 'rich';
@@ -3176,38 +3758,45 @@ export async function renderSlideToCanvas(
     .filter((el) => isElementVisibleAtOrnamentLevel(el, activeOrnamentLevel))
     .sort((a, b) => a.zIndex - b.zIndex);
 
+  const backdropElements = sorted.filter((el) => el.kind === 'background');
+  const foregroundElements = sorted.filter((el) => el.kind !== 'background');
+
+  const drawBatch = async (batch: SceneElement[]) => {
+    ctx.save();
+    ctx.scale(scale, scale);
+    ctx.translate(-slideIndex * SLIDE_WIDTH, 0);
+    for (const el of batch) {
+      if (!elementIntersectsSlide(el.x, el.y, el.width, el.height, el.rotation, slideIndex)) {
+        continue;
+      }
+      ctx.save();
+      ctx.globalAlpha = el.opacity;
+      const cx = el.x + el.width / 2;
+      const cy = el.y + el.height / 2;
+      ctx.translate(cx, cy);
+      if (el.rotation !== 0) {
+        ctx.rotate((el.rotation * Math.PI) / 180);
+      }
+      if (el.flipX || el.flipY) {
+        ctx.scale(el.flipX ? -1 : 1, el.flipY ? -1 : 1);
+      }
+      ctx.translate(-el.width / 2, -el.height / 2);
+
+      await drawElement(ctx, el, imgCache, project.globalFilter, mediaMap);
+      ctx.restore();
+    }
+    ctx.restore();
+  };
+
+  // 1. Base color + seamless background chapters
   ctx.save();
   ctx.scale(scale, scale);
   ctx.fillStyle = project.canvasBgColor;
   ctx.fillRect(0, 0, SLIDE_WIDTH, slideH);
-
-  // Translate coordinate system cleanly into continuous 20-slide panorama space!
-  ctx.translate(-slideIndex * SLIDE_WIDTH, 0);
-
-  for (const el of sorted) {
-    if (!elementIntersectsSlide(el.x, el.y, el.width, el.height, el.rotation, slideIndex)) {
-      continue;
-    }
-    ctx.save();
-    ctx.globalAlpha = el.opacity;
-    const cx = el.x + el.width / 2;
-    const cy = el.y + el.height / 2;
-    ctx.translate(cx, cy);
-    if (el.rotation !== 0) {
-      ctx.rotate((el.rotation * Math.PI) / 180);
-    }
-    if (el.flipX || el.flipY) {
-      ctx.scale(el.flipX ? -1 : 1, el.flipY ? -1 : 1);
-    }
-    ctx.translate(-el.width / 2, -el.height / 2);
-
-    await drawElement(ctx, el, imgCache, project.globalFilter, mediaMap);
-    ctx.restore();
-  }
-
   ctx.restore();
+  await drawBatch(backdropElements);
 
-  // Global paper grain & optional crumpled zine texture overlay
+  // 2. Apply paper grain & crumpled texture ONTO THE PAPER BACKDROP ONLY (so foreground photos stay 100% crisp & noise-free!)
   const grainImg = imgCache.get('__grain__');
   if (project.paperGrainOpacity > 0 && grainImg) {
     ctx.save();
@@ -3233,6 +3822,9 @@ export async function renderSlideToCanvas(
     }
     ctx.restore();
   }
+
+  // 3. Render foreground photos, frames, typography, widgets & ephemera razor-sharp on top of textured paper!
+  await drawBatch(foregroundElements);
 
   return canvas;
 }
@@ -3286,21 +3878,23 @@ export async function exportSlidesAsZip(
   project: CarouselProject,
   mediaMap: Record<string, MediaAsset>,
   format: 'png' | 'jpeg',
-  onProgress?: (currentSlide: number, totalSlides: number) => void
+  onProgress?: (currentSlide: number, totalSlides: number) => void,
+  exportScale = 2
 ): Promise<Blob> {
   const zip = new JSZip();
   const imgCache = await preloadSceneImages(project, mediaMap);
   const mime = format === 'png' ? 'image/png' : 'image/jpeg';
   const ext = format === 'png' ? 'png' : 'jpg';
+  const safeScale = exportScale >= 1.5 ? 2 : 1;
   const folder = zip.folder(project.name.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'scrapbook-carousel');
 
   for (let i = 0; i < project.slideCount; i++) {
     onProgress?.(i + 1, project.slideCount);
     const canvas = await renderSlideToCanvas(project, mediaMap, i, {
-      scale: 1,
+      scale: safeScale,
       preloadedImages: imgCache,
     });
-    const blob = await canvasToBlob(canvas, mime, 0.94);
+    const blob = await canvasToBlob(canvas, mime, 0.96);
     const filename = `slide-${String(i + 1).padStart(2, '0')}.${ext}`;
     (folder ?? zip).file(filename, blob);
     // Yield briefly so UI progress bar stays responsive across 20 HD slides

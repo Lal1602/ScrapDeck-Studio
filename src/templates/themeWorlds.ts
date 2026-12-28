@@ -39,21 +39,40 @@ export interface WorldBuilderContext {
   push: (el: SceneElement) => void;
 }
 
+/** Single source of truth for which Herbarium slides sit on dark Eucalyptus/Misty-Forest backdrops (WCAG AA ink sync) */
+export function isHerbariumDarkSlide(slideIdx: number): boolean {
+  const m = ((slideIdx % 20) + 20) % 20;
+  return (
+    m === 2 || m === 3 ||
+    m === 4 || m === 5 ||
+    m === 8 || m === 9 ||
+    m === 12 || m === 13 ||
+    m === 14 || m === 15 ||
+    m === 18
+  );
+}
+
 /**
  * Tactile seamless canvas worlds for the 4 Highcraft templates (Monolith, Herbarium, Risograph, Swiss).
- * Transitions smoothly across 2–3 slide chapters via S-curve soft-feather gradients — ZERO harsh cuts,
- * ZERO sterile pure #000000 / #FFFFFF, authentic paper/stone/drafting textures.
+ * Herbarium uses Hybrid Topographic Field Atlas + 3 atmospheric misty nature photo chapters!
+ * ZERO sterile pure #000000 / #FFFFFF, authentic paper/stone/drafting/topographic textures.
  */
 export function buildTactileSeamlessBackdrops(
   themeId: ThemeId,
   slideCount: number,
   baseH: number,
-  nextId: (prefix: string) => string
+  nextId: (prefix: string) => string,
+  options?: { allowHybridScenicPhotos?: boolean }
 ): BackgroundElement[] {
-  const palettes: Record<
-    'monolith' | 'herbarium' | 'risograph' | 'swiss',
-    Array<{ color: string; colorEnd: string; angle: number; texture: BackgroundElement['paperTexture'] }>
-  > = {
+  const allowHybridPhotos = options?.allowHybridScenicPhotos ?? true;
+  type BackdropChapterSpec = {
+    color: string;
+    colorEnd: string;
+    angle: number;
+    texture: BackgroundElement['paperTexture'];
+    scenicMediaId?: string;
+  };
+  const palettes: Record<'monolith' | 'herbarium' | 'risograph' | 'swiss', BackdropChapterSpec[]> = {
     // 1. ATELIER MONOLITH — Nocturnal Obsidian & Brushed Brass Gallery (100% Dark Luxury Monograph!)
     monolith: [
       { color: '#171614', colorEnd: '#201d19', angle: 132, texture: 'grain' },
@@ -62,13 +81,18 @@ export function buildTactileSeamlessBackdrops(
       { color: '#1c1f24', colorEnd: '#27221b', angle: 128, texture: 'linen' },
       { color: '#27221b', colorEnd: '#171614', angle: 135, texture: 'grain' },
     ],
-    // 2. BOTANICAL FIELD HERBARIUM — Lush Moss Sage, Deep Eucalyptus Pine, Raw Kraft & Terracotta Clay Expedition!
+    // 2. BOTANICAL FIELD HERBARIUM — Hybrid Topographic Atlas (Moss Sage, Eucalyptus, Kraft, Terracotta) + 3 Misty Nature Chapters!
     herbarium: [
-      { color: '#a5b896', colorEnd: '#98ae87', angle: 135, texture: 'dot' },
-      { color: '#213328', colorEnd: '#1a2920', angle: 132, texture: 'grain' },
-      { color: '#dfd0b6', colorEnd: '#d4c0a0', angle: 128, texture: 'kraft' },
-      { color: '#d8bfb0', colorEnd: '#caa896', angle: 140, texture: 'grain' },
-      { color: '#24362b', colorEnd: '#a5b896', angle: 118, texture: 'dot' },
+      { color: '#a5b896', colorEnd: '#92a982', angle: 135, texture: 'topo-atlas' },
+      { color: '#213328', colorEnd: '#18271e', angle: 132, texture: 'topo-atlas' },
+      { color: '#1d2e24', colorEnd: '#24382c', angle: 140, texture: 'topo-atlas', scenicMediaId: 'demo-03' },
+      { color: '#dfd0b6', colorEnd: '#d0bb98', angle: 128, texture: 'topo-atlas' },
+      { color: '#1f2e25', colorEnd: '#283b30', angle: 136, texture: 'topo-atlas', scenicMediaId: 'demo-08' },
+      { color: '#d8bfb0', colorEnd: '#c8a692', angle: 140, texture: 'topo-atlas' },
+      { color: '#1e3025', colorEnd: '#283f31', angle: 130, texture: 'topo-atlas' },
+      { color: '#1c2d24', colorEnd: '#25392e', angle: 142, texture: 'topo-atlas', scenicMediaId: 'demo-07' },
+      { color: '#e2d5bd', colorEnd: '#d3c09f', angle: 126, texture: 'topo-atlas' },
+      { color: '#223429', colorEnd: '#a5b896', angle: 118, texture: 'topo-atlas' },
     ],
     // 3. TOKYO RISOGRAPH PRESS — Prussian Indigo, Coral Peach, Mustard Ochre & Mint-Teal Riso Paper Chapters!
     risograph: [
@@ -101,7 +125,7 @@ export function buildTactileSeamlessBackdrops(
   }
 
   const totalW = slideCount * SLIDE_WIDTH;
-  const overlapHalf = 180;
+  const overlapHalf = 185;
   return chapters.map((chap, i) => {
     const isFirst = i === 0;
     const isLast = i === chapters.length - 1;
@@ -111,10 +135,11 @@ export function buildTactileSeamlessBackdrops(
     const blendMode: BackgroundBlendMode = isLast ? 'none' : 'soft-feather';
     const slideLabel =
       chap.span > 1 ? `Slide ${chap.startSlide + 1}–${chap.startSlide + chap.span}` : `Slide ${chap.startSlide + 1}`;
+    const useScenicPhoto = Boolean(spec.scenicMediaId && allowHybridPhotos);
     return {
       id: nextId('bg'),
       kind: 'background',
-      name: `Kanvas Taktil ${slideLabel}`,
+      name: useScenicPhoto ? `Latar Alam Berkabut ${slideLabel}` : `Kanvas Atlas ${slideLabel}`,
       x: startX,
       y: 0,
       width: endX - startX,
@@ -123,13 +148,25 @@ export function buildTactileSeamlessBackdrops(
       zIndex: Math.max(4, 20 - i),
       opacity: 1,
       locked: true,
-      fillType: 'gradient',
+      fillType: useScenicPhoto ? 'photo' : 'gradient',
       color: spec.color,
       colorEnd: spec.colorEnd,
       gradientAngle: spec.angle,
       paperTexture: spec.texture,
+      slot: useScenicPhoto
+        ? {
+            id: nextId('bgslot'),
+            mediaId: spec.scenicMediaId!,
+            panX: 0,
+            panY: 0,
+            zoom: 1.04,
+            filter: 'vintage',
+            fitMode: 'cover',
+            label: `MIST BG ${slideLabel}`,
+          }
+        : undefined,
       blendMode,
-      featherWidth: 360,
+      featherWidth: 375,
       tornEdge: 'none',
       tornSeed: 300 + i * 29,
     };
@@ -2810,18 +2847,42 @@ function buildMonolithWorld(ctx: WorldBuilderContext) {
 function buildHerbariumWorld(ctx: WorldBuilderContext) {
   const { slideCount, theme, pack, nextId, slotTag, makeSlot, pickLand, pickPort, pickSq, pickCap, pickQuote, push } = ctx;
 
+  const EXPEDITION_METRICS = [
+    [
+      { label: 'ELEVATION', value: '1235 MDPL' },
+      { label: 'WEATHER', value: 'MISTY 17°C' },
+      { label: 'SECTOR', value: 'N 07° · E 112°' },
+    ],
+    [
+      { label: 'TRAIL', value: 'RIDGE PASS' },
+      { label: 'LIGHT', value: '06:15 DAWN' },
+      { label: 'CANOPY', value: 'PINE · MOSS' },
+    ],
+    [
+      { label: 'DISTANCE', value: '9.4 KM' },
+      { label: 'SKY', value: 'DRIFT CLOUD' },
+      { label: 'FILM', value: 'ISO 400' },
+    ],
+    [
+      { label: 'CAMP', value: 'POST 04' },
+      { label: 'TEMP', value: '15°C COOL' },
+      { label: 'LOG', value: 'VERIFIED' },
+    ],
+  ];
+
   for (let s = 0; s < slideCount; s++) {
     const sx = s * SLIDE_WIDTH;
     const hasNext = s < slideCount - 1;
-    // Matches Deep Eucalyptus Pine chapters (Ch 1: s=2,3 and Ch 4 left half: s=8) for crisp WCAG AA contrast!
-    const isForestSlide = s % 10 === 2 || s % 10 === 3 || s % 10 === 8;
-    const inkColor = isForestSlide ? '#f2ecdd' : '#16251c';
-    const boardBg = isForestSlide ? '#efe5cf' : '#213328';
-    const boardAccent = isForestSlide ? '#213328' : '#c9d6ba';
-    const q = pickQuote();
+    // Matches Deep Eucalyptus Pine + Misty Forest Photo chapters for razor-sharp WCAG AA contrast!
+    const isDark = isHerbariumDarkSlide(s);
+    const inkColor = isDark ? '#f2ecdd' : '#16251c';
+    const boardBg = isDark ? '#efe5cf' : '#213328';
+    const boardAccent = isDark ? '#213328' : '#d4dec7';
+    const vellumTint = isDark ? '#e6decb' : '#f7f1e3';
 
     if (s === 0) {
-      // COVER: Moss Sage Velvet Expedition Cover (Forest Green Pressed Board + Raw Kraft Specimen + Terracotta Wax Seal)
+      // COVER: Moss Sage Topographic Field Atlas Cover (Preserves Slide 1 iconic hero composition + richer ephemera!)
+      const qCover = pickQuote();
       push({
         id: nextId('txt'),
         kind: 'text',
@@ -2838,7 +2899,7 @@ function buildHerbariumWorld(ctx: WorldBuilderContext) {
         fontFamily: theme.headlineFont,
         fontSize: 94,
         fontWeight: 600,
-        color: '#1c2d22',
+        color: '#16251c',
         align: 'left',
       } as TextElement);
 
@@ -2862,6 +2923,24 @@ function buildHerbariumWorld(ctx: WorldBuilderContext) {
         accentColor: '#c9d6ba',
       } as WidgetElement);
 
+      // Subtle layered vellum scrap tucked behind the top-left specimen frame
+      push({
+        id: nextId('stk'),
+        kind: 'sticker',
+        name: 'Alas Vellum Cover',
+        variant: 'herbarium-vellum-scrap',
+        x: sx + 34,
+        y: 196,
+        width: 240,
+        height: 210,
+        rotation: -5,
+        zIndex: 25,
+        opacity: 0.78,
+        color: '#213328',
+        secondaryColor: '#f7f1e3',
+        ornamentTier: 'rich',
+      } as StickerElement);
+
       push({
         id: nextId('frame'),
         kind: 'photoFrame',
@@ -2877,7 +2956,7 @@ function buildHerbariumWorld(ctx: WorldBuilderContext) {
         slots: [makeSlot(nextId('slot'), pickPort(), slotTag('FIELD'))],
         frameColor: '#233328',
         accentColor: '#d4dec7',
-        caption: 'SPECIMEN 01 · MOSS',
+        caption: pickCap(),
         subCaption: 'N 07° · E 112°',
         showShadow: true,
       } as PhotoFrameElement);
@@ -2902,7 +2981,7 @@ function buildHerbariumWorld(ctx: WorldBuilderContext) {
         ],
         frameColor: '#efe5cf',
         accentColor: '#9e422f',
-        caption: 'FIELD SHEET 01',
+        caption: pickCap(),
         subCaption: '4 PLATES',
         showShadow: true,
       } as PhotoFrameElement);
@@ -2922,31 +3001,33 @@ function buildHerbariumWorld(ctx: WorldBuilderContext) {
         slots: [makeSlot(nextId('slot'), pickLand(), slotTag('SEAL'))],
         frameColor: '#f5eee0',
         accentColor: '#9e422f',
-        caption: q.title,
-        subCaption: q.text,
+        caption: qCover.title,
+        subCaption: qCover.text,
         showShadow: true,
       } as PhotoFrameElement);
 
       push({
         id: nextId('stk'),
         kind: 'sticker',
-        name: 'Sketsa Pakis Cover',
-        variant: 'botanical-fern',
-        x: sx + 48,
-        y: 895,
+        name: 'Ranting Cat Air Cover',
+        variant: 'herbarium-dried-sprig',
+        x: sx + 44,
+        y: 892,
         width: 175,
         height: 175,
         rotation: -8,
         zIndex: 62,
-        opacity: 0.9,
+        opacity: 0.94,
         color: '#1c2d22',
+        secondaryColor: '#9e422f',
         ornamentTier: 'rich',
       } as StickerElement);
       continue;
     }
 
     if (s === slideCount - 1) {
-      // FINALE: Wax Seal Dispatch + Forest Specimen Sheet + Botanical Leaf + Scale Ruler
+      // FINALE: Botanical 35mm Contact Roll + Handmade Deckle Folio + Wax Seal Closing Dispatch + Expedition Stamp
+      const qFinale = pickQuote();
       push({
         id: nextId('txt'),
         kind: 'text',
@@ -2954,9 +3035,9 @@ function buildHerbariumWorld(ctx: WorldBuilderContext) {
         variant: 'standard',
         content: 'END OF FIELD LOG',
         x: sx + 74,
-        y: 62,
+        y: 52,
         width: 932,
-        height: 112,
+        height: 106,
         rotation: 0,
         zIndex: 62,
         opacity: 1,
@@ -2970,25 +3051,50 @@ function buildHerbariumWorld(ctx: WorldBuilderContext) {
       push({
         id: nextId('frame'),
         kind: 'photoFrame',
-        name: 'Specimen Sheet Finale',
-        variant: 'specimen-mount',
-        x: sx + 74,
-        y: 215,
-        width: 932,
-        height: 555,
-        rotation: 0,
+        name: 'Botanical 35mm Roll Finale',
+        variant: 'botanical-film',
+        gridLayout: 'horizontal-4',
+        x: sx + 70,
+        y: 186,
+        width: 940,
+        height: 385,
+        rotation: -0.5,
         zIndex: 32,
+        opacity: 1,
+        slots: [
+          makeSlot(nextId('slot'), pickSq(), slotTag('FINAL')),
+          makeSlot(nextId('slot'), pickSq(), slotTag('FINAL')),
+          makeSlot(nextId('slot'), pickSq(), slotTag('FINAL')),
+          makeSlot(nextId('slot'), pickSq(), slotTag('FINAL')),
+        ],
+        frameColor: '#223127',
+        accentColor: '#d9c6a3',
+        caption: pickCap(),
+        subCaption: 'ROLL FINALE · 35MM',
+        showShadow: true,
+      } as PhotoFrameElement);
+
+      push({
+        id: nextId('frame'),
+        kind: 'photoFrame',
+        name: 'Deckle Folio Finale',
+        variant: 'deckle-folio',
+        x: sx + 70,
+        y: 618,
+        width: 455,
+        height: 595,
+        rotation: -1.1,
+        zIndex: 34,
         opacity: 1,
         slots: [
           makeSlot(nextId('slot'), pickLand(), slotTag('FINAL')),
           makeSlot(nextId('slot'), pickLand(), slotTag('FINAL')),
-          makeSlot(nextId('slot'), pickLand(), slotTag('FINAL')),
-          makeSlot(nextId('slot'), pickLand(), slotTag('FINAL')),
         ],
-        frameColor: boardBg,
-        accentColor: boardAccent,
-        caption: 'COLLECTED SPECIMENS · FINALE',
-        subCaption: 'VOL. 20',
+        frameColor: '#f4ede0',
+        accentColor: '#24352a',
+        caption: pickCap(),
+        subCaption: 'PLATES 19–20',
+        tornSeed: 901,
         showShadow: true,
       } as PhotoFrameElement);
 
@@ -2997,41 +3103,66 @@ function buildHerbariumWorld(ctx: WorldBuilderContext) {
         kind: 'photoFrame',
         name: 'Wax Seal Finale',
         variant: 'wax-seal-card',
-        x: sx + 96,
-        y: 830,
-        width: 888,
-        height: 390,
-        rotation: 0.6,
+        x: sx + 556,
+        y: 618,
+        width: 454,
+        height: 378,
+        rotation: 0.9,
         zIndex: 38,
         opacity: 1,
         slots: [makeSlot(nextId('slot'), pickLand(), slotTag('SEAL'))],
         frameColor: '#f5eee0',
         accentColor: '#9e422f',
-        caption: q.title,
-        subCaption: q.text,
+        caption: qFinale.title,
+        subCaption: qFinale.text,
         showShadow: true,
       } as PhotoFrameElement);
 
       push({
-        id: nextId('stk'),
-        kind: 'sticker',
-        name: 'Penggaris Skala Finale',
-        variant: 'scale-ruler',
-        x: sx + 340,
-        y: 1248,
-        width: 400,
-        height: 62,
-        rotation: 0,
-        zIndex: 60,
-        opacity: 0.85,
-        color: inkColor,
-      } as StickerElement);
+        id: nextId('wdg'),
+        kind: 'widget',
+        name: 'Izin Ekspedisi Penutup',
+        variant: 'expedition-pass',
+        x: sx + 556,
+        y: 1024,
+        width: 454,
+        height: 188,
+        rotation: -0.6,
+        zIndex: 52,
+        opacity: 1,
+        title: pickCap(),
+        subtitle: 'Complete 20-Slide Field Archive',
+        dateText: 'EDITION 26',
+        bgColor: '#efe5cf',
+        textColor: '#213328',
+        accentColor: '#9e422f',
+        items: EXPEDITION_METRICS[0],
+      } as WidgetElement);
       continue;
     }
 
-    const pattern = (s - 1) % 3;
+    // 5 DISTINCT ASYMMETRIC LAYERED FIELD-ATLAS SPREAD PATTERNS (Slides 2..19)
+    const pattern = (s - 1) % 5;
     if (pattern === 0) {
-      // Large 4-Specimen Herbarium Sheet + Taxonomy Label + Botanical Leaf
+      // PATTERN 0: Specimen Sheet + Layered Vellum Backing + Field Taxonomy Label + Mini Topo Patch
+      const q0 = pickQuote();
+      push({
+        id: nextId('stk'),
+        kind: 'sticker',
+        name: `Alas Vellum S${s + 1}`,
+        variant: 'herbarium-vellum-scrap',
+        x: sx + 40,
+        y: 56,
+        width: 260,
+        height: 225,
+        rotation: -4,
+        zIndex: 25,
+        opacity: 0.72,
+        color: inkColor,
+        secondaryColor: vellumTint,
+        ornamentTier: 'rich',
+      } as StickerElement);
+
       push({
         id: nextId('frame'),
         kind: 'photoFrame',
@@ -3052,8 +3183,8 @@ function buildHerbariumWorld(ctx: WorldBuilderContext) {
         ],
         frameColor: boardBg,
         accentColor: boardAccent,
-        caption: `SPECIMEN SHEET ${String(s + 1).padStart(2, '0')} · ${pickCap()}`,
-        subCaption: 'ARCHIVE 26',
+        caption: pickCap(),
+        subCaption: `SHEET ${String(s + 1).padStart(2, '0')}`,
         showShadow: true,
       } as PhotoFrameElement);
 
@@ -3063,15 +3194,15 @@ function buildHerbariumWorld(ctx: WorldBuilderContext) {
         name: `Label Spesimen ${s + 1}`,
         variant: 'specimen-label',
         x: sx + 74,
-        y: 958,
-        width: 660,
+        y: 954,
+        width: 665,
         height: 295,
         rotation: 0.8,
         zIndex: 48,
         opacity: 1,
-        title: q.title,
-        subtitle: q.text,
-        dateText: `N 07° · E 112°`,
+        title: q0.title,
+        subtitle: q0.text,
+        dateText: q0.author || `NO. ${String(s + 1).padStart(2, '0')}`,
         bgColor: '#f6f1e4',
         textColor: '#243228',
         accentColor: '#2f4538',
@@ -3080,38 +3211,60 @@ function buildHerbariumWorld(ctx: WorldBuilderContext) {
       push({
         id: nextId('stk'),
         kind: 'sticker',
-        name: `Sketsa Daun ${s + 1}`,
-        variant: 'botanical-leaf',
-        x: sx + 790,
-        y: 990,
-        width: 205,
-        height: 205,
-        rotation: 10,
+        name: `Patch Topografi ${s + 1}`,
+        variant: 'herbarium-topo-badge',
+        x: sx + 784,
+        y: 978,
+        width: 210,
+        height: 210,
+        rotation: 6,
         zIndex: 62,
-        opacity: 0.9,
-        color: inkColor,
-        secondaryColor: '#5b7261',
+        opacity: 0.94,
+        color: '#213328',
+        secondaryColor: '#efe5cf',
         ornamentTier: 'rich',
       } as StickerElement);
     } else if (pattern === 1) {
-      // Dual Pressed Frames + Wax Seal Card + Compass Rose
+      // PATTERN 1: Handmade Deckle-Edge Folio + Pressed Frame + Wax Seal Dispatch + Kraft Swatch Underlay
+      const q1 = pickQuote();
+      push({
+        id: nextId('stk'),
+        kind: 'sticker',
+        name: `Alas Kraft S${s + 1}`,
+        variant: 'herbarium-kraft-swatch',
+        x: sx + 38,
+        y: 62,
+        width: 235,
+        height: 205,
+        rotation: -6,
+        zIndex: 25,
+        opacity: 0.88,
+        color: '#213328',
+        secondaryColor: '#f2ead8',
+        ornamentTier: 'rich',
+      } as StickerElement);
+
       push({
         id: nextId('frame'),
         kind: 'photoFrame',
-        name: `Pressed Frame Kiri ${s + 1}`,
-        variant: 'pressed-frame',
-        x: sx + 68,
-        y: 86,
-        width: 455,
-        height: 585,
-        rotation: -1.6,
+        name: `Deckle Folio Kiri ${s + 1}`,
+        variant: 'deckle-folio',
+        x: sx + 66,
+        y: 88,
+        width: 465,
+        height: 615,
+        rotation: -1.5,
         zIndex: 32,
         opacity: 1,
-        slots: [makeSlot(nextId('slot'), pickPort(), slotTag('FIELD'))],
-        frameColor: boardBg,
-        accentColor: boardAccent,
+        slots: [
+          makeSlot(nextId('slot'), pickLand(), slotTag('DECKLE')),
+          makeSlot(nextId('slot'), pickLand(), slotTag('DECKLE')),
+        ],
+        frameColor: '#f4ede0',
+        accentColor: '#24352a',
         caption: pickCap(),
         subCaption: `FIG. ${s + 1}A`,
+        tornSeed: 400 + s * 17,
         showShadow: true,
       } as PhotoFrameElement);
 
@@ -3120,16 +3273,16 @@ function buildHerbariumWorld(ctx: WorldBuilderContext) {
         kind: 'photoFrame',
         name: `Pressed Frame Kanan ${s + 1}`,
         variant: 'pressed-frame',
-        x: sx + 558,
-        y: 112,
-        width: 455,
-        height: 585,
-        rotation: 1.8,
+        x: sx + 566,
+        y: 108,
+        width: 450,
+        height: 590,
+        rotation: 1.6,
         zIndex: 34,
         opacity: 1,
         slots: [makeSlot(nextId('slot'), pickPort(), slotTag('FIELD'))],
-        frameColor: '#f7f2e7',
-        accentColor: '#8b5e3c',
+        frameColor: boardBg,
+        accentColor: boardAccent,
         caption: pickCap(),
         subCaption: `FIG. ${s + 1}B`,
         showShadow: true,
@@ -3141,7 +3294,7 @@ function buildHerbariumWorld(ctx: WorldBuilderContext) {
         name: `Wax Seal Card ${s + 1}`,
         variant: 'wax-seal-card',
         x: sx + 74,
-        y: 760,
+        y: 758,
         width: 932,
         height: 455,
         rotation: -0.6,
@@ -3149,23 +3302,25 @@ function buildHerbariumWorld(ctx: WorldBuilderContext) {
         opacity: 1,
         slots: [makeSlot(nextId('slot'), pickLand(), slotTag('SEAL'))],
         frameColor: '#f4eee0',
-        accentColor: '#8b5e3c',
-        caption: q.title,
-        subCaption: q.text,
+        accentColor: '#9e422f',
+        caption: q1.title,
+        subCaption: q1.text,
         showShadow: true,
       } as PhotoFrameElement);
-    } else {
-      // Field Pull-Quote + Specimen Diptych + Seam Pressed Frame + Botanical Fern
+    } else if (pattern === 2) {
+      // PATTERN 2: Editorial Pull-Quote + Archival 35mm Botanical Film Roll (4 Photos) + Unique Wax Seal Card Below!
+      const qTop = pickQuote();
+      const qBottom = pickQuote(); // Strictly distinct quote from qTop — ZERO same-slide duplicate!
       push({
         id: nextId('txt'),
         kind: 'text',
         name: `Pull-Quote Herbarium ${s + 1}`,
         variant: 'editorial-pullquote',
-        content: q.text,
+        content: qTop.text,
         x: sx + 74,
-        y: 74,
-        width: 715,
-        height: 155,
+        y: 66,
+        width: 725,
+        height: 152,
         rotation: 0,
         zIndex: 58,
         opacity: 1,
@@ -3173,89 +3328,287 @@ function buildHerbariumWorld(ctx: WorldBuilderContext) {
         fontSize: 25,
         fontWeight: 500,
         color: inkColor,
-        strokeColor: isForestSlide ? '#c9d6ba' : '#9e422f',
+        strokeColor: isDark ? '#c9d6ba' : '#9e422f',
         align: 'left',
       } as TextElement);
 
       push({
         id: nextId('stk'),
         kind: 'sticker',
-        name: `Kompas Rose ${s + 1}`,
-        variant: 'compass-rose',
+        name: `Stempel Ekspedisi ${s + 1}`,
+        variant: 'herbarium-expedition-stamp',
         x: sx + 835,
-        y: 62,
-        width: 175,
-        height: 175,
-        rotation: 0,
+        y: 56,
+        width: 178,
+        height: 178,
+        rotation: 8,
         zIndex: 62,
-        opacity: 0.88,
-        color: inkColor,
-        secondaryColor: isForestSlide ? '#c9d6ba' : '#9e422f',
+        opacity: 0.92,
+        color: isDark ? '#e6b29a' : '#9e422f',
+        secondaryColor: isDark ? '#213328' : '#f5eee0',
         ornamentTier: 'rich',
       } as StickerElement);
 
       push({
         id: nextId('frame'),
         kind: 'photoFrame',
-        name: `Specimen Diptych ${s + 1}`,
-        variant: 'specimen-mount',
-        x: sx + 74,
-        y: 274,
-        width: 932,
-        height: 445,
-        rotation: 0.8,
+        name: `Botanical 35mm Roll ${s + 1}`,
+        variant: 'botanical-film',
+        gridLayout: 'horizontal-4',
+        x: sx + 70,
+        y: 260,
+        width: 940,
+        height: 410,
+        rotation: 0.6,
         zIndex: 32,
         opacity: 1,
         slots: [
-          makeSlot(nextId('slot'), pickLand(), slotTag('SPEC')),
-          makeSlot(nextId('slot'), pickLand(), slotTag('SPEC')),
+          makeSlot(nextId('slot'), pickSq(), slotTag('FILM')),
+          makeSlot(nextId('slot'), pickSq(), slotTag('FILM')),
+          makeSlot(nextId('slot'), pickSq(), slotTag('FILM')),
+          makeSlot(nextId('slot'), pickSq(), slotTag('FILM')),
         ],
-        frameColor: boardBg,
-        accentColor: boardAccent,
-        caption: `PAIR ${String(s + 1).padStart(2, '0')}`,
-        subCaption: 'FIELD BOARD',
+        frameColor: isDark ? '#efe5cf' : '#223127',
+        accentColor: isDark ? '#213328' : '#d9c6a3',
+        caption: pickCap(),
+        subCaption: `ROLL ${String(s + 1).padStart(2, '0')} · 35MM`,
         showShadow: true,
       } as PhotoFrameElement);
 
       push({
         id: nextId('frame'),
         kind: 'photoFrame',
-        name: `Pressed Bawah ${s + 1}`,
-        variant: 'pressed-frame',
+        name: `Wax Seal Bawah ${s + 1}`,
+        variant: 'wax-seal-card',
         x: sx + 74,
-        y: 768,
-        width: 500,
-        height: 485,
-        rotation: -1.2,
+        y: 740,
+        width: 932,
+        height: 465,
+        rotation: -0.7,
+        zIndex: 36,
+        opacity: 1,
+        slots: [makeSlot(nextId('slot'), pickLand(), slotTag('SEAL'))],
+        frameColor: '#f5eee0',
+        accentColor: '#9e422f',
+        caption: qBottom.title,
+        subCaption: qBottom.text,
+        showShadow: true,
+      } as PhotoFrameElement);
+    } else if (pattern === 3) {
+      // PATTERN 3: Tall Deckle-Edge Bento Collage (3 Photos) + Pressed Frame + Specimen Label + Expedition Pass!
+      const q3 = pickQuote();
+      push({
+        id: nextId('stk'),
+        kind: 'sticker',
+        name: `Alas Vellum Kanan S${s + 1}`,
+        variant: 'herbarium-vellum-scrap',
+        x: sx + 775,
+        y: 56,
+        width: 245,
+        height: 215,
+        rotation: 5,
+        zIndex: 25,
+        opacity: 0.74,
+        color: inkColor,
+        secondaryColor: vellumTint,
+        ornamentTier: 'rich',
+      } as StickerElement);
+
+      push({
+        id: nextId('frame'),
+        kind: 'photoFrame',
+        name: `Deckle Collage ${s + 1}`,
+        variant: 'deckle-folio',
+        x: sx + 66,
+        y: 86,
+        width: 515,
+        height: 855,
+        rotation: -1.1,
+        zIndex: 32,
+        opacity: 1,
+        slots: [
+          makeSlot(nextId('slot'), pickLand(), slotTag('DECKLE')),
+          makeSlot(nextId('slot'), pickPort(), slotTag('DECKLE')),
+          makeSlot(nextId('slot'), pickPort(), slotTag('DECKLE')),
+        ],
+        frameColor: '#f4ede0',
+        accentColor: '#24352a',
+        caption: pickCap(),
+        subCaption: `FOLIO ${String(s + 1).padStart(2, '0')}`,
+        tornSeed: 600 + s * 23,
+        showShadow: true,
+      } as PhotoFrameElement);
+
+      push({
+        id: nextId('frame'),
+        kind: 'photoFrame',
+        name: `Pressed Kanan Atas ${s + 1}`,
+        variant: 'pressed-frame',
+        x: sx + 610,
+        y: 96,
+        width: 406,
+        height: 525,
+        rotation: 1.4,
         zIndex: 34,
         opacity: 1,
-        slots: [makeSlot(nextId('slot'), pickSq(), slotTag('FIELD'))],
-        frameColor: '#f7f2e7',
-        accentColor: '#2f4538',
+        slots: [makeSlot(nextId('slot'), pickPort(), slotTag('FIELD'))],
+        frameColor: boardBg,
+        accentColor: boardAccent,
         caption: pickCap(),
-        subCaption: 'STUDY',
+        subCaption: `STUDY ${s + 1}`,
         showShadow: true,
       } as PhotoFrameElement);
 
       push({
         id: nextId('wdg'),
         kind: 'widget',
-        name: `Label Bawah ${s + 1}`,
+        name: `Label Kanan Bawah ${s + 1}`,
         variant: 'specimen-label',
         x: sx + 610,
-        y: 825,
-        width: 396,
-        height: 330,
-        rotation: 1.5,
+        y: 662,
+        width: 406,
+        height: 292,
+        rotation: -0.9,
         zIndex: 48,
         opacity: 1,
-        title: pickCap(),
-        subtitle: q.text,
-        dateText: `NO. ${s + 1}`,
+        title: q3.title,
+        subtitle: q3.text,
+        dateText: q3.author || `LOG ${s + 1}`,
         bgColor: '#f6f1e4',
         textColor: '#243228',
         accentColor: '#2f4538',
       } as WidgetElement);
+
+      push({
+        id: nextId('wdg'),
+        kind: 'widget',
+        name: `Izin Ekspedisi ${s + 1}`,
+        variant: 'expedition-pass',
+        x: sx + 74,
+        y: 1004,
+        width: 650,
+        height: 215,
+        rotation: 0.7,
+        zIndex: 52,
+        opacity: 1,
+        title: pickCap(),
+        subtitle: 'Logged along highland contour route',
+        dateText: `PASS #${String(s + 1).padStart(2, '0')}`,
+        bgColor: '#f5eedc',
+        textColor: '#213328',
+        accentColor: '#9e422f',
+        items: EXPEDITION_METRICS[s % EXPEDITION_METRICS.length],
+      } as WidgetElement);
+
+      push({
+        id: nextId('stk'),
+        kind: 'sticker',
+        name: `Tag Gantung ${s + 1}`,
+        variant: 'herbarium-trail-tag',
+        x: sx + 785,
+        y: 1006,
+        width: 175,
+        height: 192,
+        rotation: 8,
+        zIndex: 62,
+        opacity: 0.94,
+        color: '#213328',
+        secondaryColor: '#f3ead7',
+        ornamentTier: 'rich',
+      } as StickerElement);
+    } else {
+      // PATTERN 4: Expedition Dossier Top + Dual Vertical Frames + Wide 3-Plate Specimen Mount Below!
+      push({
+        id: nextId('wdg'),
+        kind: 'widget',
+        name: `Dossier Ekspedisi ${s + 1}`,
+        variant: 'expedition-pass',
+        x: sx + 70,
+        y: 74,
+        width: 515,
+        height: 210,
+        rotation: -0.8,
+        zIndex: 50,
+        opacity: 1,
+        title: pickCap(),
+        subtitle: 'Naturalist Field Dispatch & Route Index',
+        dateText: `SEC. ${String(s + 1).padStart(2, '0')}`,
+        bgColor: '#f5eedc',
+        textColor: '#213328',
+        accentColor: '#9e422f',
+        items: EXPEDITION_METRICS[s % EXPEDITION_METRICS.length],
+      } as WidgetElement);
+
+      push({
+        id: nextId('frame'),
+        kind: 'photoFrame',
+        name: `Deckle Tengah Kiri ${s + 1}`,
+        variant: 'deckle-folio',
+        x: sx + 70,
+        y: 318,
+        width: 515,
+        height: 510,
+        rotation: 1.0,
+        zIndex: 32,
+        opacity: 1,
+        slots: [
+          makeSlot(nextId('slot'), pickLand(), slotTag('DECKLE')),
+          makeSlot(nextId('slot'), pickLand(), slotTag('DECKLE')),
+        ],
+        frameColor: '#f4ede0',
+        accentColor: '#24352a',
+        caption: pickCap(),
+        subCaption: `PLATE ${s + 1}A`,
+        tornSeed: 750 + s * 19,
+        showShadow: true,
+      } as PhotoFrameElement);
+
+      push({
+        id: nextId('frame'),
+        kind: 'photoFrame',
+        name: `Pressed Kanan Tinggi ${s + 1}`,
+        variant: 'pressed-frame',
+        x: sx + 616,
+        y: 80,
+        width: 398,
+        height: 748,
+        rotation: -1.1,
+        zIndex: 34,
+        opacity: 1,
+        slots: [
+          makeSlot(nextId('slot'), pickPort(), slotTag('FIELD')),
+          makeSlot(nextId('slot'), pickPort(), slotTag('FIELD')),
+        ],
+        frameColor: boardBg,
+        accentColor: boardAccent,
+        caption: pickCap(),
+        subCaption: `PLATE ${s + 1}B`,
+        showShadow: true,
+      } as PhotoFrameElement);
+
+      push({
+        id: nextId('frame'),
+        kind: 'photoFrame',
+        name: `Specimen Lebar Bawah ${s + 1}`,
+        variant: 'specimen-mount',
+        x: sx + 70,
+        y: 868,
+        width: 944,
+        height: 398,
+        rotation: 0.4,
+        zIndex: 36,
+        opacity: 1,
+        slots: [
+          makeSlot(nextId('slot'), pickSq(), slotTag('SPEC')),
+          makeSlot(nextId('slot'), pickSq(), slotTag('SPEC')),
+          makeSlot(nextId('slot'), pickSq(), slotTag('SPEC')),
+        ],
+        frameColor: isDark ? '#efe5cf' : '#213328',
+        accentColor: isDark ? '#213328' : '#d4dec7',
+        caption: pickCap(),
+        subCaption: `TRIO ${String(s + 1).padStart(2, '0')}`,
+        showShadow: true,
+      } as PhotoFrameElement);
     }
   }
 }
@@ -4354,10 +4707,14 @@ export function upgradeThemeFramesInternally(
         fg += add;
       }
     } else if (themeId === 'herbarium') {
-      if (el.variant === 'specimen-mount' && el.slots.length < 6) {
+      if ((el.variant === 'specimen-mount' || el.variant === 'deckle-folio') && el.slots.length < 6) {
         const add = Math.min(6 - el.slots.length, targetFgSlots - fg);
         for (let k = 0; k < add; k++) el.slots.push(makeSlot(nextId('slot'), pickSq(), slotTag('SPEC')));
         fg += add;
+      } else if (el.variant === 'botanical-film' && el.slots.length < 5) {
+        el.gridLayout = 'horizontal-5';
+        el.slots.push(makeSlot(nextId('slot'), pickSq(), slotTag('FILM')));
+        fg += 1;
       } else if (el.variant === 'pressed-frame' && el.slots.length < 2) {
         el.slots.push(makeSlot(nextId('slot'), pickLand(), slotTag('FIELD')));
         fg += 1;

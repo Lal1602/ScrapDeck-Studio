@@ -24,7 +24,12 @@ import {
   WidgetElement,
   WidgetVariant,
 } from '../types/scene';
-import { QUOTE_MOOD_PACKS } from '../data/quotes';
+import {
+  createUniqueCalloutDeck,
+  createUniqueCaptionDeck,
+  createUniqueQuoteDeck,
+  QUOTE_MOOD_PACKS,
+} from '../data/quotes';
 import { decodeUniversalImageFile, isSupportedImageFile } from '../utils/imageImport';
 import {
   computeRectOverlapRatio,
@@ -38,12 +43,19 @@ import {
 } from '../templates/blueprintEngine';
 import { THEME_DEFINITIONS } from '../templates/themes';
 import { hasSynthesizedOrnamentLayers, synthesizeThemeOrnaments } from '../templates/ornamentEngine';
-import { analyzeImageFromUrl, AutoFillMode, computeSmartAssignments, estimateSlotAspectRatio } from '../utils/colorAnalysis';
+import {
+  analyzeImageFromUrl,
+  AutoFillMode,
+  comparePhotoNamesNatural,
+  computeSmartAssignments,
+  estimateSlotAspectRatio,
+} from '../utils/colorAnalysis';
 import { generateDemoMediaAssets } from '../utils/demoPhotos';
 import { getSlideHeight } from '../utils/geometry';
 import {
   bakeRotatedImageBlob,
   detectVisualOrientationLocal,
+  extractPhotoDateTaken,
   OrientationSuggestion,
   QuarterRotation,
 } from '../utils/orientation';
@@ -51,9 +63,11 @@ import {
   deleteMediaRecord,
   loadAllUserMedia,
   loadProjectAutoDraft,
+  loadProjectSyncMirror,
   parseProjectBundle,
   saveMediaRecord,
   saveProjectAutoDraft,
+  saveProjectSyncMirror,
   serializeProjectBundle,
 } from '../utils/storage';
 
@@ -70,15 +84,46 @@ export function getMediaBlob(id: string): Blob | undefined {
 }
 
 let autoSaveTimer: number | null = null;
+let pendingAutoSaveProject: CarouselProject | null = null;
+let flushListenerAttached = false;
+
+function ensureBeforeUnloadFlush() {
+  if (flushListenerAttached || typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
+  flushListenerAttached = true;
+  const flushNow = () => {
+    if (!pendingAutoSaveProject) return;
+    saveProjectSyncMirror(pendingAutoSaveProject);
+    saveProjectAutoDraft(pendingAutoSaveProject).catch(() => {});
+  };
+  window.addEventListener('beforeunload', flushNow);
+  window.addEventListener('pagehide', flushNow);
+}
+
 function scheduleAutoSave(project: CarouselProject) {
+  ensureBeforeUnloadFlush();
+  pendingAutoSaveProject = project;
+  // 1. Instant 0ms synchronous localStorage mirror -> immune to Ctrl+R / hard refresh!
+  saveProjectSyncMirror(project);
+  // Immediately mark saved state so UI badge reflects instant local persistence
+  try {
+    useStudioStore.setState({ lastSavedAt: Date.now() });
+  } catch {
+    // Store may still be initializing
+  }
+  // 2. Fast 180ms IndexedDB durability write
   if (autoSaveTimer !== null) {
     window.clearTimeout(autoSaveTimer);
   }
   autoSaveTimer = window.setTimeout(() => {
-    saveProjectAutoDraft(project).catch(() => {
-      // Ignore silent quota errors in private browsing
-    });
-  }, 600);
+    const snapshot = pendingAutoSaveProject ?? project;
+    saveProjectAutoDraft(snapshot)
+      .then(() => {
+        useStudioStore.setState({ lastSavedAt: Date.now() });
+      })
+      .catch(() => {
+        // Ignore silent quota errors in private browsing
+      });
+  }, 180);
 }
 
 function cloneProject(p: CarouselProject): CarouselProject {
@@ -106,11 +151,14 @@ export interface StudioState {
   showExportModal: boolean;
   showOrientationModal: boolean;
   showContactSheet: boolean;
+  contactSheetMode: 'grid' | 'similar';
   selectedMediaIds: string[];
   uploadProgress: { active: boolean; current: number; total: number; label: string } | null;
   orientationSuggestions: Record<string, OrientationSuggestion>;
   isScanningOrientation: boolean;
   keepScenicBackgrounds: boolean;
+  avoidSimilarNeighbors: boolean;
+  lastSavedAt: number | null;
   activeScenicPreset: ScenicBgPresetId;
   isBrushMode: boolean;
   brushStyle: BrushStyle;
@@ -135,6 +183,8 @@ export interface StudioState {
   setAspectRatio: (ratio: AspectRatio) => void;
   setDensity: (density: DensityMode) => void;
   setCustomSlotTarget: (target: number | null) => void;
+  toggleSlideLock: (slideIndex: number) => void;
+  setAvoidSimilarNeighbors: (avoid: boolean) => void;
   setOrnamentLevel: (level: OrnamentLevel) => void;
   setGlobalFilter: (filter: FilmFilter) => void;
   setAllBackgroundBlendMode: (mode: 'hybrid' | BackgroundBlendMode) => void;
@@ -168,6 +218,8 @@ export interface StudioState {
   setShowExportModal: (open: boolean) => void;
   setShowOrientationModal: (open: boolean) => void;
   setShowContactSheet: (open: boolean) => void;
+  openContactSheetSimilar: () => void;
+  setContactSheetMode: (mode: 'grid' | 'similar') => void;
   setSelectedMediaIds: (ids: string[]) => void;
   clearSelectedMediaIds: () => void;
   setOrientationSuggestions: (updates: Record<string, OrientationSuggestion>, replace?: boolean) => void;
@@ -230,11 +282,14 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   showExportModal: false,
   showOrientationModal: false,
   showContactSheet: false,
+  contactSheetMode: 'grid',
   selectedMediaIds: [],
   uploadProgress: null,
   orientationSuggestions: {},
   isScanningOrientation: false,
   keepScenicBackgrounds: true,
+  avoidSimilarNeighbors: true,
+  lastSavedAt: null,
   activeScenicPreset: 'alpine-snow',
   isBrushMode: false,
   brushStyle: 'chalk',
@@ -277,7 +332,48 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         }
         blobs.forEach((b, k) => mediaBlobRegistry.set(k, b));
 
-        const savedDraft = await loadProjectAutoDraft();
+        // Compare IndexedDB draft vs synchronous localStorage mirror — ALWAYS restore the newest version!
+        const [idbDraft, syncDraft] = await Promise.all([
+          loadProjectAutoDraft().catch(() => null),
+          Promise.resolve(loadProjectSyncMirror()),
+        ]);
+        const savedDraft =
+          idbDraft && syncDraft
+            ? (syncDraft.updatedAt ?? 0) >= (idbDraft.updatedAt ?? 0)
+              ? syncDraft
+              : idbDraft
+            : syncDraft ?? idbDraft;
+
+        // Non-blocking background visualHash backfill for photos uploaded before dHash existed
+        const missingHashes = userAssets.filter((a) => !a.isCutout && !a.visualHash);
+        if (missingHashes.length > 0 && typeof document !== 'undefined') {
+          void (async () => {
+            const updates: Record<string, MediaAsset> = {};
+            for (let i = 0; i < missingHashes.length; i++) {
+              const a = missingHashes[i];
+              try {
+                const { visualHash, sharpnessScore } = await analyzeImageFromUrl(a.url);
+                if (!visualHash) continue;
+                const patched: MediaAsset = { ...a, visualHash, sharpnessScore };
+                updates[a.id] = patched;
+                const blob = mediaBlobRegistry.get(a.id);
+                if (blob) {
+                  await saveMediaRecord(patched, blob).catch(() => {});
+                }
+                if (Object.keys(updates).length % 8 === 0) {
+                  const batch = { ...updates };
+                  set((s) => ({ mediaMap: { ...s.mediaMap, ...batch } }));
+                }
+              } catch {
+                // Skip unreadable asset silently
+              }
+            }
+            if (Object.keys(updates).length > 0) {
+              set((s) => ({ mediaMap: { ...s.mediaMap, ...updates } }));
+            }
+          })();
+        }
+
         if (savedDraft && Array.isArray(savedDraft.elements) && savedDraft.elements.length > 0) {
           const slideH = getSlideHeight(savedDraft.aspectRatio ?? '4:5');
           const hydratedElements = hasSynthesizedOrnamentLayers(savedDraft.elements)
@@ -294,8 +390,9 @@ export const useStudioStore = create<StudioState>((set, get) => ({
             elements: hydratedElements,
             ornamentLevel: savedDraft.ornamentLevel ?? 'rich',
             crumpledPaperOpacity: savedDraft.crumpledPaperOpacity ?? 0,
+            lockedSlides: Array.isArray(savedDraft.lockedSlides) ? savedDraft.lockedSlides : [],
           };
-          set({ mediaMap: map, project: normalizedDraft, initialized: true });
+          set({ mediaMap: map, project: normalizedDraft, initialized: true, lastSavedAt: normalizedDraft.updatedAt });
           return;
         }
       } catch {
@@ -347,36 +444,51 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   switchTheme: (themeId, preserveUserPhotos = true) => {
     const state = get();
     state.pushHistory();
+    const prevProject = state.project;
+    const lockedList = (prevProject.lockedSlides ?? []).filter((s) => s >= 0);
     const userPhotos = Object.values(state.mediaMap).filter((m) => !m.isDemo && !m.isCutout);
     const hasUser = preserveUserPhotos && userPhotos.length > 0;
     const targetDef = THEME_DEFINITIONS[themeId];
     const useScenic = !targetDef.usesTactileCanvas && state.keepScenicBackgrounds;
-    const stickyTarget = state.project.customSlotTarget;
+    const stickyTarget = prevProject.customSlotTarget;
     const resolvedSlideCount =
       stickyTarget !== undefined
-        ? solveOptimalSlideCountForTargetSlots(themeId, state.project.aspectRatio, state.project.density, stickyTarget).slideCount
-        : state.project.slideCount;
+        ? solveOptimalSlideCountForTargetSlots(themeId, prevProject.aspectRatio, prevProject.density, stickyTarget).slideCount
+        : prevProject.slideCount;
     const nextProject = generateThemeProject(
       themeId,
       resolvedSlideCount,
-      state.project.aspectRatio,
-      state.project.density,
+      prevProject.aspectRatio,
+      prevProject.density,
       {
         fillWithDemo: !hasUser,
-        fillBackgroundsWithDemo: !hasUser || useScenic,
+        fillBackgroundsWithDemo: !hasUser || state.keepScenicBackgrounds,
         scenicPreset: useScenic ? state.activeScenicPreset : undefined,
-        ornamentLevel: state.project.ornamentLevel ?? 'rich',
-        quoteMood: state.project.quoteMood ?? targetDef.defaultQuoteMood,
+        ornamentLevel: prevProject.ornamentLevel ?? 'rich',
+        quoteMood: prevProject.quoteMood ?? targetDef.defaultQuoteMood,
         targetForegroundSlots: stickyTarget,
         customSlotTarget: stickyTarget,
       }
     );
 
+    const activeLocked = lockedList.filter((s) => s < nextProject.slideCount);
+    nextProject.lockedSlides = activeLocked;
+    const lockedSet = new Set(activeLocked);
+
+    // Transplant custom text ("1235 MDPL CORE"), photos & exact crop/pan/zoom on locked slides into the new theme!
+    if (activeLocked.length > 0) {
+      transplantLockedSlidesAcrossThemeSwitch(prevProject, nextProject, lockedSet);
+    }
+
     if (hasUser) {
+      const lockedMediaIds = collectLockedSlideMediaIds(nextProject, lockedSet);
       const assignments = computeSmartAssignments(nextProject.elements, userPhotos, 'ratio-fit', {
         includeBackgrounds: !targetDef.usesTactileCanvas && !state.keepScenicBackgrounds,
         onlyEmpty: false,
         allowRepeat: stickyTarget === undefined,
+        avoidSimilarNeighbors: state.avoidSimilarNeighbors,
+        excludeSlideIndices: lockedSet,
+        excludeMediaIds: lockedMediaIds,
       });
       applyAssignmentsToProject(nextProject, assignments);
       fitSingleFramesInProject(nextProject, state.mediaMap);
@@ -395,7 +507,8 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       stickyTarget !== undefined
         ? ` (${countForegroundPhotoSlots(nextProject.elements)} slot · ${nextProject.slideCount} slide)`
         : '';
-    state.notify(`Tema diganti ke ${targetDef.name}${slotNote}`, 'success');
+    const lockNote = activeLocked.length > 0 ? ` · ${activeLocked.length} slide terkunci dipertahankan` : '';
+    state.notify(`Tema diganti ke ${targetDef.name}${slotNote}${lockNote}`, 'success');
   },
 
   setSlideCount: (count) => {
@@ -403,35 +516,45 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     const state = get();
     if (safe === state.project.slideCount) return;
     state.pushHistory();
+    const prevProject = state.project;
+    const lockedList = (prevProject.lockedSlides ?? []).filter((s) => s >= 0 && s < safe);
+    const lockedSet = new Set(lockedList);
     const userPhotos = Object.values(state.mediaMap).filter((m) => !m.isDemo && !m.isCutout);
     const hasUser = userPhotos.length > 0;
-    const themeDef = THEME_DEFINITIONS[state.project.themeId];
+    const themeDef = THEME_DEFINITIONS[prevProject.themeId];
     const preserveBackdrop = themeDef.usesTactileCanvas || state.keepScenicBackgrounds;
     const bounds = getSlotTargetBounds(safe);
     const stickyTarget =
-      state.project.customSlotTarget !== undefined
-        ? Math.max(bounds.min, Math.min(bounds.max, state.project.customSlotTarget))
+      prevProject.customSlotTarget !== undefined
+        ? Math.max(bounds.min, Math.min(bounds.max, prevProject.customSlotTarget))
         : undefined;
     const nextProject = generateThemeProject(
-      state.project.themeId,
+      prevProject.themeId,
       safe,
-      state.project.aspectRatio,
-      state.project.density,
+      prevProject.aspectRatio,
+      prevProject.density,
       {
         fillWithDemo: !hasUser,
         fillBackgroundsWithDemo: !hasUser || state.keepScenicBackgrounds,
         scenicPreset: !themeDef.usesTactileCanvas && state.keepScenicBackgrounds ? state.activeScenicPreset : undefined,
-        ornamentLevel: state.project.ornamentLevel ?? 'rich',
-        quoteMood: state.project.quoteMood,
+        ornamentLevel: prevProject.ornamentLevel ?? 'rich',
+        quoteMood: prevProject.quoteMood,
         targetForegroundSlots: stickyTarget,
         customSlotTarget: stickyTarget,
       }
     );
+    if (lockedSet.size > 0) {
+      preserveLockedSlidesInRebuild(prevProject, nextProject, lockedSet);
+    }
     if (hasUser) {
+      const lockedMediaIds = collectLockedSlideMediaIds(nextProject, lockedSet);
       const assignments = computeSmartAssignments(nextProject.elements, userPhotos, 'ratio-fit', {
         includeBackgrounds: !preserveBackdrop,
         onlyEmpty: false,
         allowRepeat: stickyTarget === undefined,
+        avoidSimilarNeighbors: state.avoidSimilarNeighbors,
+        excludeSlideIndices: lockedSet,
+        excludeMediaIds: lockedMediaIds,
       });
       applyAssignmentsToProject(nextProject, assignments);
       fitSingleFramesInProject(nextProject, state.mediaMap);
@@ -475,28 +598,37 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     const state = get();
     if (density === state.project.density && state.project.customSlotTarget === undefined) return;
     state.pushHistory();
+    const prevProject = state.project;
+    const lockedSet = new Set((prevProject.lockedSlides ?? []).filter((s) => s >= 0 && s < prevProject.slideCount));
     const userPhotos = Object.values(state.mediaMap).filter((m) => !m.isDemo && !m.isCutout);
     const hasUser = userPhotos.length > 0;
-    const themeDef = THEME_DEFINITIONS[state.project.themeId];
+    const themeDef = THEME_DEFINITIONS[prevProject.themeId];
     const preserveBackdrop = themeDef.usesTactileCanvas || state.keepScenicBackgrounds;
     const nextProject = generateThemeProject(
-      state.project.themeId,
-      state.project.slideCount,
-      state.project.aspectRatio,
+      prevProject.themeId,
+      prevProject.slideCount,
+      prevProject.aspectRatio,
       density,
       {
         fillWithDemo: !hasUser,
         fillBackgroundsWithDemo: !hasUser || state.keepScenicBackgrounds,
         scenicPreset: !themeDef.usesTactileCanvas && state.keepScenicBackgrounds ? state.activeScenicPreset : undefined,
-        ornamentLevel: state.project.ornamentLevel ?? 'rich',
-        quoteMood: state.project.quoteMood,
+        ornamentLevel: prevProject.ornamentLevel ?? 'rich',
+        quoteMood: prevProject.quoteMood,
         customSlotTarget: undefined,
       }
     );
+    if (lockedSet.size > 0) {
+      preserveLockedSlidesInRebuild(prevProject, nextProject, lockedSet);
+    }
     if (hasUser) {
+      const lockedMediaIds = collectLockedSlideMediaIds(nextProject, lockedSet);
       const assignments = computeSmartAssignments(nextProject.elements, userPhotos, 'ratio-fit', {
         includeBackgrounds: !preserveBackdrop,
         onlyEmpty: false,
+        avoidSimilarNeighbors: state.avoidSimilarNeighbors,
+        excludeSlideIndices: lockedSet,
+        excludeMediaIds: lockedMediaIds,
       });
       applyAssignmentsToProject(nextProject, assignments);
       fitSingleFramesInProject(nextProject, state.mediaMap);
@@ -509,6 +641,40 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     state.notify(`Mode kepadatan: ${label} (${fgSlots} slot foto depan · Auto)`, 'info');
   },
 
+  toggleSlideLock: (slideIndex) => {
+    const state = get();
+    const proj = state.project;
+    if (slideIndex < 0 || slideIndex >= proj.slideCount) return;
+    const cur = new Set(proj.lockedSlides ?? []);
+    const nowLocked = !cur.has(slideIndex);
+    if (nowLocked) cur.add(slideIndex);
+    else cur.delete(slideIndex);
+    const nextLocked = Array.from(cur).sort((a, b) => a - b);
+    const updated: CarouselProject = {
+      ...proj,
+      lockedSlides: nextLocked,
+      updatedAt: Date.now(),
+    };
+    set({ project: updated });
+    scheduleAutoSave(updated);
+    state.notify(
+      nowLocked
+        ? `Slide ${slideIndex + 1} dikunci — aman dari reset saat ubah jumlah slot, Auto-Fit, atau refresh!`
+        : `Kunci Slide ${slideIndex + 1} dibuka`,
+      nowLocked ? 'success' : 'info'
+    );
+  },
+
+  setAvoidSimilarNeighbors: (avoid) => {
+    set({ avoidSimilarNeighbors: avoid });
+    get().notify(
+      avoid
+        ? 'Anti-Kluster aktif: foto mirip/burst dijauhkan lintas slide'
+        : 'Anti-Kluster dimatikan: foto diisi mengikuti urutan mentah',
+      'info'
+    );
+  },
+
   setCustomSlotTarget: (target) => {
     const state = get();
     const prevProject = state.project;
@@ -516,9 +682,10 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     const safeTarget =
       target === null ? undefined : Math.max(globalBounds.min, Math.min(globalBounds.max, Math.round(target)));
 
-    // Slide-Count-First Auto-Calibration: when lowering/raising Slot Frame (e.g. 129 -> 100),
-    // automatically adapt slideCount (4..20) so EVERY slide stays intact & lush with ZERO hollow frames!
-    const nextSlideCount =
+    // Slide-Count-First Auto-Calibration: ensure slideCount stays >= highest locked slide + 1!
+    const existingLocked = (prevProject.lockedSlides ?? []).filter((s) => s >= 0 && s < prevProject.slideCount);
+    const minSlidesForLocked = existingLocked.length > 0 ? Math.max(...existingLocked) + 1 : 4;
+    const solvedSlides =
       safeTarget !== undefined
         ? solveOptimalSlideCountForTargetSlots(
             prevProject.themeId,
@@ -527,24 +694,29 @@ export const useStudioStore = create<StudioState>((set, get) => ({
             safeTarget
           ).slideCount
         : prevProject.slideCount;
+    const nextSlideCount = Math.max(solvedSlides, Math.min(20, minSlidesForLocked));
 
     state.pushHistory();
     const userPhotos = Object.values(state.mediaMap).filter((m) => !m.isDemo && !m.isCutout);
     const hasUser = userPhotos.length > 0;
     const themeDef = THEME_DEFINITIONS[prevProject.themeId];
     const useScenic = !themeDef.usesTactileCanvas && state.keepScenicBackgrounds;
+    const lockedSet = new Set(existingLocked.filter((s) => s < nextSlideCount));
 
-    // Preserve user-authored drawings, manual stickers, and transparent AI PNG cutouts within new slide bounds
+    // Preserve user-authored drawings, manual stickers, and transparent AI PNG cutouts on unlocked slides
     const maxCanvasX = nextSlideCount * SLIDE_WIDTH;
-    const preservedCustom = prevProject.elements.filter(
-      (el) =>
-        el.x < maxCanvasX &&
-        (el.kind === 'drawing' ||
-          el.id.startsWith('user-stk-') ||
-          (el.kind === 'cutout' &&
-            el.mediaId &&
-            (el.shapeMask === 'free' || Boolean(state.mediaMap[el.mediaId]?.isCutout))))
-    );
+    const preservedCustom = prevProject.elements.filter((el) => {
+      if (el.x >= maxCanvasX) return false;
+      const sIdx = Math.max(0, Math.min(nextSlideCount - 1, Math.floor((el.x + el.width / 2) / SLIDE_WIDTH)));
+      if (lockedSet.has(sIdx)) return false; // locked slides are preserved in full below!
+      return (
+        el.kind === 'drawing' ||
+        el.id.startsWith('user-stk-') ||
+        (el.kind === 'cutout' &&
+          el.mediaId &&
+          (el.shapeMask === 'free' || Boolean(state.mediaMap[el.mediaId]?.isCutout)))
+      );
+    });
 
     const nextProject = generateThemeProject(
       prevProject.themeId,
@@ -553,7 +725,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       prevProject.density,
       {
         fillWithDemo: !hasUser,
-        fillBackgroundsWithDemo: !hasUser || useScenic,
+        fillBackgroundsWithDemo: !hasUser || state.keepScenicBackgrounds,
         scenicPreset: useScenic ? state.activeScenicPreset : undefined,
         ornamentLevel: prevProject.ornamentLevel ?? 'rich',
         quoteMood: prevProject.quoteMood ?? themeDef.defaultQuoteMood,
@@ -569,6 +741,11 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       nextProject.elements.push(...(JSON.parse(JSON.stringify(preservedCustom)) as SceneElement[]));
     }
 
+    // Restore 100% of locked slides bit-for-bit (headline "1235 MDPL CORE", frames, photos, crops, ornaments!)
+    if (lockedSet.size > 0) {
+      preserveLockedSlidesInRebuild(prevProject, nextProject, lockedSet);
+    }
+
     if (useScenic) {
       const preset = SCENIC_BG_PRESETS[state.activeScenicPreset] ?? SCENIC_BG_PRESETS['alpine-snow'];
       const sortedBgs = nextProject.elements.filter((el) => el.kind === 'background').sort((a, b) => a.x - b.x);
@@ -581,12 +758,16 @@ export const useStudioStore = create<StudioState>((set, get) => ({
 
     let filled = 0;
     if (hasUser) {
+      const lockedMediaIds = collectLockedSlideMediaIds(nextProject, lockedSet);
       const assignments = computeSmartAssignments(nextProject.elements, userPhotos, 'ratio-fit', {
         includeBackgrounds: !themeDef.usesTactileCanvas && !state.keepScenicBackgrounds,
         onlyEmpty: false,
         allowRepeat: safeTarget === undefined,
+        avoidSimilarNeighbors: state.avoidSimilarNeighbors,
+        excludeSlideIndices: lockedSet,
+        excludeMediaIds: lockedMediaIds,
       });
-      filled = applyAssignmentsToProject(nextProject, assignments);
+      filled = applyAssignmentsToProject(nextProject, assignments) + countFilledForegroundSlotsOnSlides(nextProject, lockedSet);
       fitSingleFramesInProject(nextProject, state.mediaMap);
       applySmartEditorialMatFallback(nextProject, state.mediaMap);
     }
@@ -601,18 +782,19 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     });
     scheduleAutoSave(nextProject);
     const finalFg = countForegroundPhotoSlots(nextProject.elements);
+    const lockTag = lockedSet.size > 0 ? ` · ${lockedSet.size} slide terkunci utuh` : '';
     if (safeTarget === undefined) {
-      state.notify(`Target Slot Frame direset ke Auto (${finalFg} slot · ${nextProject.slideCount} slide)`, 'info');
+      state.notify(`Target Slot Frame direset ke Auto (${finalFg} slot · ${nextProject.slideCount} slide${lockTag})`, 'info');
     } else if (hasUser) {
       const emptyLeft = Math.max(0, finalFg - filled);
       const extraNote = emptyLeft > 0 ? ` · ${emptyLeft} slot kosong siap drag-drop` : '';
       state.notify(
-        `Slot Frame diatur ke ${finalFg} slot → otomatis menjadi ${nextProject.slideCount} slide utuh (${filled}/${finalFg} terisi${extraNote})`,
+        `Slot Frame diatur ke ${finalFg} slot → ${nextProject.slideCount} slide (${filled}/${finalFg} terisi${extraNote}${lockTag})`,
         'success'
       );
     } else {
       state.notify(
-        `Slot Frame diatur ke ${finalFg} slot → otomatis menjadi ${nextProject.slideCount} slide utuh tanpa lubang!`,
+        `Slot Frame diatur ke ${finalFg} slot → ${nextProject.slideCount} slide utuh tanpa lubang${lockTag}!`,
         'success'
       );
     }
@@ -688,16 +870,20 @@ export const useStudioStore = create<StudioState>((set, get) => ({
 
     const prevDef = THEME_DEFINITIONS[prevProject.themeId];
     const useScenic = !prevDef.usesTactileCanvas && keepBg;
-    // Sticky Manual Target: if user manually set Slot Frame count, strictly honor it! Otherwise fit to userPhotos.length.
+    // Sticky Manual Target + Locked Slide Protection!
+    const existingLocked = (prevProject.lockedSlides ?? []).filter((s) => s >= 0 && s < prevProject.slideCount);
+    const minSlidesForLocked = existingLocked.length > 0 ? Math.max(...existingLocked) + 1 : 4;
     const manualTarget = prevProject.customSlotTarget;
     const effectiveTarget = manualTarget !== undefined ? manualTarget : userPhotos.length;
     const nextDensity: DensityMode =
       manualTarget !== undefined ? prevProject.density : userPhotos.length > 105 ? 'maximalist' : prevProject.density;
-    const resolvedSlideCount =
+    const solvedSlides =
       manualTarget !== undefined
         ? solveOptimalSlideCountForTargetSlots(prevProject.themeId, prevProject.aspectRatio, nextDensity, manualTarget)
             .slideCount
         : prevProject.slideCount;
+    const resolvedSlideCount = Math.max(solvedSlides, Math.min(20, minSlidesForLocked));
+    const lockedSet = new Set(existingLocked.filter((s) => s < resolvedSlideCount));
 
     // Rebuild cleanly with exact 2-way calibration tuned to effectiveTarget so no photo covers another
     const working = generateThemeProject(
@@ -707,7 +893,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       nextDensity,
       {
         fillWithDemo: false,
-        fillBackgroundsWithDemo: useScenic,
+        fillBackgroundsWithDemo: keepBg,
         scenicPreset: useScenic ? state.activeScenicPreset : undefined,
         ornamentLevel: prevProject.ornamentLevel ?? 'rich',
         quoteMood: prevProject.quoteMood ?? prevDef.defaultQuoteMood,
@@ -720,7 +906,17 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     working.paperGrainOpacity = prevProject.paperGrainOpacity;
     working.crumpledPaperOpacity = prevProject.crumpledPaperOpacity;
     if (preservedCustom.length > 0) {
-      working.elements.push(...(JSON.parse(JSON.stringify(preservedCustom)) as SceneElement[]));
+      const unlockedCustom = preservedCustom.filter((el) => {
+        const sIdx = Math.max(0, Math.min(resolvedSlideCount - 1, Math.floor((el.x + el.width / 2) / SLIDE_WIDTH)));
+        return !lockedSet.has(sIdx);
+      });
+      if (unlockedCustom.length > 0) {
+        working.elements.push(...(JSON.parse(JSON.stringify(unlockedCustom)) as SceneElement[]));
+      }
+    }
+
+    if (lockedSet.size > 0) {
+      preserveLockedSlidesInRebuild(prevProject, working, lockedSet);
     }
 
     // Safety net: only append overflow frames if calibrator still fell short of effectiveTarget
@@ -749,30 +945,39 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       });
     }
 
-    // Fill EVERY photo cleanly into ratio-matched foreground frames (no duplicate loop when manualTarget > userPhotos.length!)
+    // Fill unlocked slots cleanly into ratio-matched foreground frames (excluding locked slides & their pinned photos!)
+    const lockedMediaIds = collectLockedSlideMediaIds(working, lockedSet);
     const assignments = computeSmartAssignments(working.elements, userPhotos, mode, {
       includeBackgrounds: !prevDef.usesTactileCanvas && !keepBg,
       onlyEmpty: false,
       allowRepeat: manualTarget === undefined,
+      avoidSimilarNeighbors: state.avoidSimilarNeighbors,
+      excludeSlideIndices: lockedSet,
+      excludeMediaIds: lockedMediaIds,
     });
-    const filled = applyAssignmentsToProject(working, assignments);
+    const filled = applyAssignmentsToProject(working, assignments) + countFilledForegroundSlotsOnSlides(working, lockedSet);
 
-    // Gently auto-fit single-photo frames to match their assigned photo's natural aspect ratio cleanly
+    // Gently auto-fit unlocked single-photo frames to match their assigned photo's natural aspect ratio cleanly
     const morphed = fitSingleFramesInProject(working, state.mediaMap);
-    // Creative Highcraft Fallback: any remaining slot with extreme aspect mismatch (e.g. 16:9 panorama in narrow slot)
-    // automatically gets Museum Editorial-Mat framing instead of brutal cropping!
     const matted = applySmartEditorialMatFallback(working, state.mediaMap);
 
     working.updatedAt = Date.now();
-    set({ project: working, selectedId: null, swapSource: null, cropTarget: null });
+    set({
+      project: working,
+      selectedId: null,
+      swapSource: null,
+      cropTarget: null,
+      activeSlideIndex: Math.min(state.activeSlideIndex, working.slideCount - 1),
+    });
     scheduleAutoSave(working);
     const finalFg = countForegroundPhotoSlots(working.elements);
-    const craftNote = matted > 0 ? ` · ${matted} rasio ekstrem dibingkai Mat Galeri` : morphed > 0 ? ` · ${morphed} bingkai disesuaikan` : '';
+    const craftNote = matted > 0 ? ` · ${matted} fokus wajah` : morphed > 0 ? ` · ${morphed} bingkai disesuaikan` : '';
     const emptyLeft = Math.max(0, finalFg - filled);
     const modeTag = manualTarget !== undefined ? ` (target manual ${finalFg} slot)` : '';
+    const lockTag = lockedSet.size > 0 ? ` · ${lockedSet.size} slide terkunci utuh` : '';
     const emptyNote = emptyLeft > 0 ? ` · ${emptyLeft} slot kosong siap drag-drop` : '';
     state.notify(
-      `Siap! ${filled}/${finalFg} slot terisi pas rasio${modeTag}${emptyNote}${craftNote}!`,
+      `Siap! ${filled}/${finalFg} slot terisi pas rasio${modeTag}${lockTag}${emptyNote}${craftNote}!`,
       'success'
     );
   },
@@ -835,9 +1040,10 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     if (!pack) return;
     state.pushHistory();
 
-    let capIdx = 0;
-    let qIdx = 0;
-    let callIdx = 0;
+    const lockedSet = new Set(state.project.lockedSlides ?? []);
+    const nextCap = createUniqueCaptionDeck(mood);
+    const nextQuote = createUniqueQuoteDeck(mood);
+    const nextCallout = createUniqueCalloutDeck(mood);
     let chatIdx = 0;
     let songIdx = 0;
     let recIdx = 0;
@@ -848,27 +1054,46 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       quoteMood: mood,
       updatedAt: Date.now(),
       elements: state.project.elements.map((el) => {
+        if (lockedSet.size > 0 && lockedSet.has(elementSlideIndex(el, state.project.slideCount))) {
+          return el;
+        }
         if (el.kind === 'photoFrame') {
-          if (el.variant === 'polaroid' || el.variant === 'museum-mat' || el.variant === 'specimen-mount' || el.variant === 'obi-strip-card') {
-            return { ...el, caption: pack.captions[capIdx++ % pack.captions.length] };
+          if (
+            el.variant === 'polaroid' ||
+            el.variant === 'museum-mat' ||
+            el.variant === 'specimen-mount' ||
+            el.variant === 'pressed-frame' ||
+            el.variant === 'deckle-folio' ||
+            el.variant === 'botanical-film' ||
+            el.variant === 'obi-strip-card'
+          ) {
+            return { ...el, caption: nextCap() };
           }
           if (el.variant === 'postcard' || el.variant === 'wax-seal-card') {
-            const q = pack.quotes[qIdx++ % pack.quotes.length];
+            const q = nextQuote();
             return { ...el, caption: q.title, subCaption: q.text };
           }
           if (el.variant === 'spiral-notebook') {
-            const q = pack.quotes[qIdx++ % pack.quotes.length];
-            return { ...el, caption: pack.captions[capIdx++ % pack.captions.length], subCaption: q.title };
+            const q = nextQuote();
+            return { ...el, caption: nextCap(), subCaption: q.title };
           }
           return el;
         }
         if (el.kind === 'widget') {
-          if (el.variant === 'book-quote' || el.variant === 'gallery-placard' || el.variant === 'sticky-note') {
-            const q = pack.quotes[qIdx++ % pack.quotes.length];
+          if (
+            el.variant === 'book-quote' ||
+            el.variant === 'gallery-placard' ||
+            el.variant === 'specimen-label' ||
+            el.variant === 'sticky-note'
+          ) {
+            const q = nextQuote();
             return { ...el, title: q.title, subtitle: q.text, dateText: q.author ?? el.dateText };
           }
+          if (el.variant === 'expedition-pass') {
+            return { ...el, title: nextCap() };
+          }
           if (el.variant === 'micro-callout') {
-            return { ...el, title: pack.callouts[callIdx++ % pack.callouts.length] };
+            return { ...el, title: nextCallout() };
           }
           if (el.variant === 'imessage') {
             return { ...el, title: pack.chatLines[chatIdx++ % pack.chatLines.length] };
@@ -885,15 +1110,15 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         }
         if (el.kind === 'text') {
           if (el.variant === 'editorial-pullquote') {
-            const q = pack.quotes[qIdx++ % pack.quotes.length];
+            const q = nextQuote();
             return { ...el, content: q.text };
           }
           if (el.variant === 'highlighter' || el.variant === 'tape-label') {
-            return { ...el, content: pack.captions[capIdx++ % pack.captions.length] };
+            return { ...el, content: nextCap() };
           }
           if (el.variant === 'curved-arch') {
-            const q = pack.quotes[qIdx++ % pack.quotes.length];
-            return { ...el, content: `${q.title} · ${pack.captions[capIdx++ % pack.captions.length]}` };
+            const q = nextQuote();
+            return { ...el, content: `${q.title} · ${nextCap()}` };
           }
           if (el.variant !== 'editorial-numeral' && el.variant !== 'vertical-margin' && el.x < SLIDE_WIDTH) {
             return { ...el, content: pack.headlines[headIdx++ % pack.headlines.length] };
@@ -1124,7 +1349,9 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   setShowPreviewModal: (open) => set({ showPreviewModal: open }),
   setShowExportModal: (open) => set({ showExportModal: open }),
   setShowOrientationModal: (open) => set({ showOrientationModal: open }),
-  setShowContactSheet: (open) => set({ showContactSheet: open }),
+  setShowContactSheet: (open) => set({ showContactSheet: open, contactSheetMode: open ? get().contactSheetMode : 'grid' }),
+  openContactSheetSimilar: () => set({ showContactSheet: true, contactSheetMode: 'similar' }),
+  setContactSheetMode: (mode) => set({ contactSheetMode: mode }),
   setSelectedMediaIds: (ids) => set({ selectedMediaIds: ids }),
   clearSelectedMediaIds: () => set({ selectedMediaIds: [] }),
 
@@ -1501,6 +1728,8 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       'specimen-mount': { name: 'Herbarium Specimen 4-Up', width: 740, height: 640, slots: makeS(4), frameColor: '#f5f0e3', accentColor: '#2f4538', caption: 'SPECIMEN SHEET', subCaption: 'FIELD ARCHIVE' },
       'pressed-frame': { name: 'Pressed Cotton Frame', width: 460, height: 580, slots: makeS(1), frameColor: '#f7f2e7', accentColor: '#2f4538', caption: 'PRESSED FOLIO', subCaption: 'N 07° · E 112°' },
       'wax-seal-card': { name: 'Kartu Stempel Lilin', width: 760, height: 390, slots: makeS(1), frameColor: '#f4eee0', accentColor: '#8b5e3c', caption: 'FIELD NOTE', subCaption: 'Collected in calm afternoon light.' },
+      'deckle-folio': { name: 'Deckle Cotton Folio', width: 520, height: 640, slots: makeS(2), frameColor: '#f4ede0', accentColor: '#24352a', caption: 'DECKLE FOLIO', subCaption: 'COTTON 320G', tornSeed: Math.floor(Math.random() * 9999) },
+      'botanical-film': { name: 'Botanical 35mm Roll', width: 920, height: 385, slots: makeS(4), gridLayout: 'horizontal-4', frameColor: '#223127', accentColor: '#d9c6a3', caption: 'FIELD ROLL 35MM', subCaption: 'ISO 400 · NATURA' },
       'riso-duotone-frame': { name: 'Risograph Duotone 2-Up', width: 740, height: 495, slots: makeS(2), frameColor: '#f6f0e4', accentColor: '#d94832', caption: 'RISO PRESS', subCaption: '2-TONE INK' },
       'obi-strip-card': { name: 'Kartu Pita Obi Jepang', width: 530, height: 470, slots: makeS(1), frameColor: '#f6f0e4', accentColor: '#d94832', caption: 'TOKYO PRESS' },
       'contact-loupe': { name: 'Riso Contact Sheet 4-Up', width: 780, height: 590, slots: makeS(4), frameColor: '#1d355e', accentColor: '#e8a838', caption: 'CONTACT SHEET', subCaption: '01—04' },
@@ -1718,6 +1947,22 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         bgColor: '#f4eee0',
         textColor: '#243228',
         accentColor: '#2f4538',
+      },
+      'expedition-pass': {
+        name: 'Izin Ekspedisi Lapangan',
+        width: 560,
+        height: 210,
+        title: 'HIGHLAND FIELD LOG',
+        subtitle: 'Naturalist Field Dispatch & Route Index',
+        dateText: 'PASS · 26',
+        bgColor: '#f5eedc',
+        textColor: '#213328',
+        accentColor: '#9e422f',
+        items: [
+          { label: 'ELEVATION', value: '1235 MDPL' },
+          { label: 'WEATHER', value: 'MISTY 17°C' },
+          { label: 'SECTOR', value: 'N 07° · E 112°' },
+        ],
       },
       'riso-stamp': {
         name: 'Stempel Risograph',
@@ -1997,7 +2242,10 @@ export const useStudioStore = create<StudioState>((set, get) => ({
 
   uploadUserFiles: async (files) => {
     const allFiles = Array.from(files);
-    const fileArr = allFiles.filter((f) => isSupportedImageFile(f));
+    // Preserve exact Windows Explorer / macOS Finder natural filename order on upload!
+    const fileArr = allFiles
+      .filter((f) => isSupportedImageFile(f))
+      .sort((a, b) => comparePhotoNamesNatural(a.name, b.name));
     if (fileArr.length === 0) {
       if (allFiles.length > 0) {
         get().notify('Tidak ada file gambar yang valid ditemukan dalam pilihan tersebut.', 'error');
@@ -2034,13 +2282,16 @@ export const useStudioStore = create<StudioState>((set, get) => ({
           },
         });
         try {
+          // Extract real EXIF Date Taken from original JPEG/HEIC/TIFF bytes BEFORE conversion strips metadata!
+          const exifTakenAt = await extractPhotoDateTaken(file);
           const { blob: readyBlob, wasExifFixed, wasConvertedFormat } = await decodeUniversalImageFile(file);
           if (wasExifFixed) exifFixedCount++;
           if (wasConvertedFormat) convertedCount++;
 
           const url = URL.createObjectURL(readyBlob);
-          const { width, height, color } = await analyzeImageFromUrl(url);
-          const id = `user-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+          const { width, height, color, visualHash, sharpnessScore } = await analyzeImageFromUrl(url);
+          const id = `user-${Date.now()}-${String(i).padStart(4, '0')}-${Math.random().toString(36).slice(2, 6)}`;
+          const fallbackTime = file.lastModified || Date.now();
           const asset: MediaAsset = {
             id,
             name: file.name,
@@ -2048,7 +2299,10 @@ export const useStudioStore = create<StudioState>((set, get) => ({
             width,
             height,
             aspectRatio: width / Math.max(1, height),
-            lastModified: file.lastModified || Date.now(),
+            lastModified: fallbackTime,
+            takenAt: exifTakenAt ?? fallbackTime,
+            visualHash,
+            sharpnessScore,
             dominantHue: color.hue,
             dominantSat: color.sat,
             dominantLight: color.light,
@@ -2177,9 +2431,15 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     const includeBg = options?.includeBackgrounds ?? (!themeDef.usesTactileCanvas && !state.keepScenicBackgrounds);
     const hasManualTarget = nextProject.customSlotTarget !== undefined;
     const onlyEmpty = options?.onlyEmpty ?? false;
-    // When manual target is active & user has fewer photos than slots, clear old foreground assignments first so surplus slots stay cleanly empty
+    const lockedSet = new Set((nextProject.lockedSlides ?? []).filter((s) => s >= 0 && s < nextProject.slideCount));
+    const lockedMediaIds = collectLockedSlideMediaIds(nextProject, lockedSet);
+    const slideOf = (el: SceneElement) =>
+      Math.max(0, Math.min(nextProject.slideCount - 1, Math.floor((el.x + el.width / 2) / SLIDE_WIDTH)));
+
+    // When manual target is active & user has fewer photos than slots, clear ONLY unlocked foreground assignments first
     if (hasManualTarget && !onlyEmpty) {
       for (const el of nextProject.elements) {
+        if (lockedSet.has(slideOf(el))) continue;
         if (el.kind === 'photoFrame') {
           el.slots.forEach((sl) => {
             sl.mediaId = null;
@@ -2196,9 +2456,11 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       includeBackgrounds: includeBg,
       onlyEmpty,
       allowRepeat: !hasManualTarget,
+      avoidSimilarNeighbors: state.avoidSimilarNeighbors,
+      excludeSlideIndices: lockedSet,
+      excludeMediaIds: lockedMediaIds,
     });
     const filled = applyAssignmentsToProject(nextProject, assignments);
-    // Automatically adapt single frames & apply creative Editorial-Mat on any extreme-ratio outlier so no photo suffers harsh crop!
     fitSingleFramesInProject(nextProject, state.mediaMap);
     const matted = applySmartEditorialMatFallback(nextProject, state.mediaMap);
 
@@ -2206,16 +2468,19 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     set({ project: nextProject });
     scheduleAutoSave(nextProject);
     const modeLabel =
-      mode === 'chronological'
-        ? 'Urut Kronologis'
-        : mode === 'color-harmony'
-          ? 'Harmoni Warna Otomatis'
-          : mode === 'ratio-fit'
-            ? 'Pas Rasio Foto'
-            : 'Acak Cerdas';
+      mode === 'name-order'
+        ? 'Urut Nama File (A→Z · persis folder)'
+        : mode === 'chronological'
+          ? 'Urut Waktu Foto (Date Taken)'
+          : mode === 'color-harmony'
+            ? 'Harmoni Warna Otomatis'
+            : mode === 'ratio-fit'
+              ? 'Pas Rasio Foto'
+              : 'Acak Cerdas';
     const matNote = matted > 0 ? ` · ${matted} portrait fokus wajah` : '';
+    const lockNote = lockedSet.size > 0 ? ` · ${lockedSet.size} slide terkunci aman` : '';
     const bgNote = !includeBg ? ' (BG terjaga)' : '';
-    state.notify(`${filled} slot terisi otomatis (${modeLabel})${matNote}${bgNote}!`, 'success');
+    state.notify(`${filled} slot terisi otomatis (${modeLabel})${lockNote}${matNote}${bgNote}!`, 'success');
   },
 
   clearAllPhotoSlots: () => {
@@ -2362,13 +2627,128 @@ const AUTO_FIT_SINGLE_VARIANTS = new Set<PhotoFrameVariant>([
  * whenever a portrait photo sits in a shorter/wider slot so heads & faces are never chopped off!
  * (Manual Paper Mount / Fit Utuh remains available anytime per-slot in RightInspector.)
  */
+function elementSlideIndex(el: SceneElement, slideCount: number): number {
+  return Math.max(0, Math.min(slideCount - 1, Math.floor((el.x + el.width / 2) / SLIDE_WIDTH)));
+}
+
+function collectLockedSlideMediaIds(project: CarouselProject, lockedSet: Set<number>): Set<string> {
+  const ids = new Set<string>();
+  if (lockedSet.size === 0) return ids;
+  for (const el of project.elements) {
+    if (el.kind === 'background') continue;
+    if (!lockedSet.has(elementSlideIndex(el, project.slideCount))) continue;
+    if (el.kind === 'photoFrame') {
+      el.slots.forEach((sl) => {
+        if (sl.mediaId) ids.add(sl.mediaId);
+      });
+    } else if (el.kind === 'cutout' && el.mediaId) {
+      ids.add(el.mediaId);
+    }
+  }
+  return ids;
+}
+
+function countFilledForegroundSlotsOnSlides(project: CarouselProject, slideSet: Set<number>): number {
+  if (slideSet.size === 0) return 0;
+  let filled = 0;
+  for (const el of project.elements) {
+    if (el.kind === 'background') continue;
+    if (!slideSet.has(elementSlideIndex(el, project.slideCount))) continue;
+    if (el.kind === 'photoFrame') filled += el.slots.filter((sl) => Boolean(sl.mediaId)).length;
+    else if (el.kind === 'cutout' && el.shapeMask !== 'free' && el.mediaId) filled += 1;
+  }
+  return filled;
+}
+
+/**
+ * Preserves locked slides 100% bit-for-bit across rebuilds (Slot Frame change, Slide Count, Density, Auto-Fit):
+ * replaces only foreground elements on locked slides with exact deep-cloned elements from prevProject.
+ */
+function preserveLockedSlidesInRebuild(
+  prevProject: CarouselProject,
+  nextProject: CarouselProject,
+  lockedSet: Set<number>
+): void {
+  if (lockedSet.size === 0) return;
+  const keptNext = nextProject.elements.filter((el) => {
+    if (el.kind === 'background') return true;
+    return !lockedSet.has(elementSlideIndex(el, nextProject.slideCount));
+  });
+  const frozenPrev = prevProject.elements
+    .filter((el) => {
+      if (el.kind === 'background') return false;
+      return lockedSet.has(elementSlideIndex(el, prevProject.slideCount));
+    })
+    .map((el) => JSON.parse(JSON.stringify(el)) as SceneElement);
+
+  nextProject.elements = [...keptNext, ...frozenPrev];
+  nextProject.lockedSlides = Array.from(lockedSet).sort((a, b) => a - b);
+}
+
+/**
+ * On Theme Switch: lets locked slides adopt the new theme's cohesive visual aesthetic while faithfully
+ * transplanting custom headlines/quotes (e.g. "1235 MDPL CORE"), chosen photos, AND exact crop/pan/zoom/filter!
+ */
+function transplantLockedSlidesAcrossThemeSwitch(
+  prevProject: CarouselProject,
+  nextProject: CarouselProject,
+  lockedSet: Set<number>
+): void {
+  if (lockedSet.size === 0) return;
+  for (const sIdx of lockedSet) {
+    if (sIdx >= nextProject.slideCount) continue;
+
+    // 1. Transplant Text contents (headlines & quotes) sorted top-to-bottom on slide sIdx
+    const prevTexts = prevProject.elements
+      .filter((el): el is TextElement => el.kind === 'text' && elementSlideIndex(el, prevProject.slideCount) === sIdx)
+      .sort((a, b) => a.y - b.y || a.x - b.x);
+    const nextTexts = nextProject.elements
+      .filter((el): el is TextElement => el.kind === 'text' && elementSlideIndex(el, nextProject.slideCount) === sIdx)
+      .sort((a, b) => a.y - b.y || a.x - b.x);
+
+    // Match primary large headline first (avoid overwriting decorative numerals like "01")
+    const prevHeadline = prevTexts.find((t) => t.variant !== 'editorial-numeral' && t.variant !== 'vertical-margin');
+    const nextHeadline = nextTexts.find((t) => t.variant !== 'editorial-numeral' && t.variant !== 'vertical-margin');
+    if (prevHeadline && nextHeadline) {
+      nextHeadline.content = prevHeadline.content;
+    }
+    const prevRest = prevTexts.filter((t) => t !== prevHeadline && t.variant !== 'editorial-numeral');
+    const nextRest = nextTexts.filter((t) => t !== nextHeadline && t.variant !== 'editorial-numeral');
+    for (let i = 0; i < Math.min(prevRest.length, nextRest.length); i++) {
+      nextRest[i].content = prevRest[i].content;
+    }
+
+    // 2. Transplant Photo Slots (mediaId + exact panX/panY/zoom/fitMode/filter) in reading order
+    const collectSlots = (proj: CarouselProject) => {
+      const frames = proj.elements
+        .filter((el): el is PhotoFrameElement => el.kind === 'photoFrame' && elementSlideIndex(el, proj.slideCount) === sIdx)
+        .sort((a, b) => Math.floor(a.y / 180) - Math.floor(b.y / 180) || a.x - b.x);
+      return frames.flatMap((f) => f.slots);
+    };
+    const prevSlots = collectSlots(prevProject).filter((sl) => Boolean(sl.mediaId));
+    const nextSlots = collectSlots(nextProject);
+    for (let i = 0; i < Math.min(prevSlots.length, nextSlots.length); i++) {
+      const src = prevSlots[i];
+      const dst = nextSlots[i];
+      dst.mediaId = src.mediaId;
+      dst.panX = src.panX;
+      dst.panY = src.panY;
+      dst.zoom = src.zoom;
+      dst.fitMode = src.fitMode;
+      dst.filter = src.filter;
+    }
+  }
+}
+
 function applySmartEditorialMatFallback(
   project: CarouselProject,
   mediaMap: Record<string, MediaAsset>
 ): number {
+  const lockedSet = new Set(project.lockedSlides ?? []);
   let upperThirdCount = 0;
   for (const el of project.elements) {
     if (el.kind !== 'photoFrame') continue;
+    if (lockedSet.has(elementSlideIndex(el, project.slideCount))) continue;
     el.slots.forEach((slot, idx) => {
       if (!slot.mediaId) return;
       const asset = mediaMap[slot.mediaId];
@@ -2401,12 +2781,14 @@ function fitSingleFramesInProject(
 ): number {
   const slideH = getSlideHeight(project.aspectRatio);
   const totalW = project.slideCount * SLIDE_WIDTH;
+  const lockedSet = new Set(project.lockedSlides ?? []);
   const allFrames = project.elements.filter((e): e is PhotoFrameElement => e.kind === 'photoFrame');
   let resizedCount = 0;
 
   for (const el of allFrames) {
     if (targetElementId && el.id !== targetElementId) continue;
     if (el.locked) continue;
+    if (!targetElementId && lockedSet.has(elementSlideIndex(el, project.slideCount))) continue;
     if (el.slots.length !== 1 || !AUTO_FIT_SINGLE_VARIANTS.has(el.variant)) continue;
 
     const slot = el.slots[0];

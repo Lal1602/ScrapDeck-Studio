@@ -13,6 +13,9 @@ interface StoredMediaRecord {
   height: number;
   aspectRatio: number;
   lastModified: number;
+  takenAt?: number;
+  visualHash?: string;
+  sharpnessScore?: number;
   dominantHue: number;
   dominantSat: number;
   dominantLight: number;
@@ -51,6 +54,9 @@ export async function saveMediaRecord(asset: MediaAsset, blob: Blob): Promise<vo
       height: asset.height,
       aspectRatio: asset.aspectRatio,
       lastModified: asset.lastModified,
+      takenAt: asset.takenAt,
+      visualHash: asset.visualHash,
+      sharpnessScore: asset.sharpnessScore,
       dominantHue: asset.dominantHue,
       dominantSat: asset.dominantSat,
       dominantLight: asset.dominantLight,
@@ -106,6 +112,9 @@ export async function loadAllUserMedia(): Promise<{ assets: MediaAsset[]; blobs:
           height: rec.height,
           aspectRatio: rec.aspectRatio,
           lastModified: rec.lastModified,
+          takenAt: rec.takenAt,
+          visualHash: rec.visualHash,
+          sharpnessScore: rec.sharpnessScore,
           dominantHue: rec.dominantHue,
           dominantSat: rec.dominantSat,
           dominantLight: rec.dominantLight,
@@ -125,7 +134,35 @@ export async function loadAllUserMedia(): Promise<{ assets: MediaAsset[]; blobs:
   });
 }
 
+const SYNC_DRAFT_STORAGE_KEY = 'scrapdeck-active-draft-sync-v1';
+
+/** Synchronous instant localStorage mirror of the lightweight project metadata (immune to Ctrl+R mid-debounce!) */
+export function saveProjectSyncMirror(project: CarouselProject): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    window.localStorage.setItem(SYNC_DRAFT_STORAGE_KEY, JSON.stringify(project));
+  } catch {
+    // Ignore storage quota or private-mode restrictions; IndexedDB handles full persistence
+  }
+}
+
+export function loadProjectSyncMirror(): CarouselProject | null {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return null;
+    const raw = window.localStorage.getItem(SYNC_DRAFT_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as CarouselProject;
+    if (parsed && Array.isArray(parsed.elements) && parsed.elements.length > 0) {
+      return parsed;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export async function saveProjectAutoDraft(project: CarouselProject): Promise<void> {
+  saveProjectSyncMirror(project);
   const db = await openDb();
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_PROJECT, 'readwrite');

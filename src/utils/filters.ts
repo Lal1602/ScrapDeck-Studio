@@ -35,8 +35,8 @@ export const FILM_FILTERS: FilterSpec[] = [
   {
     id: 'vintage',
     label: 'Vintage Fade',
-    css: 'contrast(0.92) saturate(0.84) sepia(0.24) brightness(1.05)',
-    description: 'Matte lembut bernuansa nostalgia scrapbook',
+    css: 'contrast(1.01) saturate(0.94) sepia(0.11) brightness(1.03)',
+    description: 'Hangat analog lembut tetap jernih & tajam (bebas kabut kusam)',
   },
   {
     id: 'dreamy',
@@ -210,5 +210,94 @@ export function getBrushFadeMaskDataUrl(seed: number, featherRatio: number): str
   ctx.putImageData(img, 0, 0);
   const url = canvas.toDataURL('image/png');
   brushMaskCache.set(key, url);
+  return url;
+}
+
+const topoAtlasCache = new Map<string, string>();
+
+/**
+ * Generates a tileable 720×720 seamless topographic field-atlas SVG data URL
+ * (elevation contour rings, organic watercolor washes, cartographic survey crosshairs & coordinate marks).
+ * Shared 1:1 between DOM BackgroundView and Canvas 2D Export/Preview IG!
+ */
+export function getTopoAtlasTileDataUrl(isDark: boolean): string {
+  const key = isDark ? 'dark' : 'light';
+  const hit = topoAtlasCache.get(key);
+  if (hit) return hit;
+
+  const line = isDark ? '#d8e3cb' : '#203326';
+  const accent = isDark ? '#e6b29a' : '#8d4834';
+  const washA = isDark ? '#324d3c' : '#7f9670';
+  const washB = isDark ? '#142019' : '#c6ab85';
+  const opMain = isDark ? '0.16' : '0.14';
+  const opFine = isDark ? '0.10' : '0.09';
+  const opGrid = isDark ? '0.09' : '0.08';
+
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="720" height="720" viewBox="0 0 720 720">
+    <defs>
+      <radialGradient id="w1" cx="28%" cy="24%" r="48%">
+        <stop offset="0%" stop-color="${washA}" stop-opacity="0.22"/>
+        <stop offset="100%" stop-color="${washA}" stop-opacity="0"/>
+      </radialGradient>
+      <radialGradient id="w2" cx="78%" cy="74%" r="50%">
+        <stop offset="0%" stop-color="${washB}" stop-opacity="0.24"/>
+        <stop offset="100%" stop-color="${washB}" stop-opacity="0"/>
+      </radialGradient>
+      <radialGradient id="w3" cx="74%" cy="18%" r="36%">
+        <stop offset="0%" stop-color="${accent}" stop-opacity="0.11"/>
+        <stop offset="100%" stop-color="${accent}" stop-opacity="0"/>
+      </radialGradient>
+    </defs>
+    <!-- Soft organic watercolor / tea-stained atmospheric washes -->
+    <rect width="720" height="720" fill="url(#w1)"/>
+    <rect width="720" height="720" fill="url(#w2)"/>
+    <rect width="720" height="720" fill="url(#w3)"/>
+
+    <!-- Fine cartographic meridian grid + survey crosshairs -->
+    <g fill="none" stroke="${line}" stroke-opacity="${opGrid}" stroke-width="1">
+      <line x1="180" y1="0" x2="180" y2="720" stroke-dasharray="4 10"/>
+      <line x1="540" y1="0" x2="540" y2="720" stroke-dasharray="4 10"/>
+      <line x1="0" y1="180" x2="720" y2="180" stroke-dasharray="4 10"/>
+      <line x1="0" y1="540" x2="720" y2="540" stroke-dasharray="4 10"/>
+    </g>
+    <g fill="none" stroke="${line}" stroke-opacity="${opMain}" stroke-width="1.2">
+      <path d="M 173 180 H 187 M 180 173 V 187"/>
+      <path d="M 533 180 H 547 M 540 173 V 187"/>
+      <path d="M 173 540 H 187 M 180 533 V 547"/>
+      <path d="M 533 540 H 547 M 540 533 V 547"/>
+      <circle cx="360" cy="360" r="3" fill="${accent}" fill-opacity="0.34" stroke="none"/>
+    </g>
+
+    <!-- Primary Topographic Ridge Contour Cluster A (top-left peak) -->
+    <g fill="none" stroke="${line}" stroke-linecap="round">
+      <path d="M 48 188 C 62 96, 164 42, 262 66 C 348 88, 392 178, 344 252 C 296 326, 174 342, 102 292 C 58 262, 38 228, 48 188 Z" stroke-opacity="${opFine}" stroke-width="1.2"/>
+      <path d="M 94 188 C 106 122, 178 82, 248 100 C 312 116, 340 182, 304 234 C 268 286, 180 296, 130 262 C 98 240, 86 216, 94 188 Z" stroke-opacity="${opMain}" stroke-width="1.4"/>
+      <path d="M 142 188 C 150 144, 196 120, 238 134 C 276 146, 290 188, 266 218 C 242 248, 188 254, 158 232 C 142 220, 138 204, 142 188 Z" stroke-opacity="${opMain}" stroke-width="1.2"/>
+      <path d="M 184 186 C 190 166, 212 158, 230 166 C 246 174, 248 194, 234 206 C 220 218, 196 216, 186 204 C 182 198, 182 192, 184 186 Z" stroke-opacity="${opMain}" stroke-width="1.3"/>
+      <polygon points="214,178 220,189 208,189" fill="${accent}" fill-opacity="0.32" stroke="none"/>
+
+      <!-- Secondary Topographic Ridge Cluster B (bottom-right saddle) -->
+      <path d="M 392 522 C 406 426, 512 374, 616 404 C 696 428, 720 512, 676 588 C 632 664, 510 688, 434 636 C 394 608, 382 564, 392 522 Z" stroke-opacity="${opFine}" stroke-width="1.2"/>
+      <path d="M 442 526 C 454 458, 526 420, 598 442 C 654 460, 674 522, 640 574 C 606 626, 520 640, 468 604 C 440 584, 434 554, 442 526 Z" stroke-opacity="${opMain}" stroke-width="1.4"/>
+      <path d="M 494 530 C 502 488, 546 464, 586 480 C 620 494, 630 532, 608 560 C 586 588, 536 594, 508 572 C 494 560, 490 544, 494 530 Z" stroke-opacity="${opMain}" stroke-width="1.2"/>
+      <path d="M 538 532 C 544 514, 566 508, 582 518 C 594 526, 594 544, 580 552 C 566 560, 544 556, 538 544 Z" stroke-opacity="${opMain}" stroke-width="1.2"/>
+
+      <!-- Seamless edge-bridging elevation waves (match left=right & top=bottom cleanly!) -->
+      <path d="M 0 360 C 120 320, 240 412, 360 364 C 480 316, 600 400, 720 360" stroke-opacity="${opFine}" stroke-width="1.2"/>
+      <path d="M 0 392 C 132 356, 250 444, 368 394 C 486 344, 598 430, 720 392" stroke-opacity="${opFine}" stroke-width="1" stroke-dasharray="8 8"/>
+      <path d="M 0 64 C 140 12, 280 92, 420 44 C 540 2, 640 94, 720 64" stroke-opacity="${opFine}" stroke-width="1.1"/>
+      <path d="M 360 0 C 318 140, 412 260, 362 390 C 312 520, 404 610, 360 720" stroke-opacity="${opFine}" stroke-width="1"/>
+    </g>
+
+    <!-- Subtle Cartographic Elevation Micro-Labels -->
+    <g fill="${line}" fill-opacity="${isDark ? '0.24' : '0.22'}" font-family="monospace" font-size="9.5" letter-spacing="2">
+      <text x="192" y="172">1235M</text>
+      <text x="548" y="506">07°S · 112°E</text>
+      <text x="26" y="348">ELEV. CONTOUR</text>
+    </g>
+  </svg>`;
+
+  const url = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+  topoAtlasCache.set(key, url);
   return url;
 }

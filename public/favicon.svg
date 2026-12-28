@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#26221d"/>
+      <stop offset="100%" stop-color="#141311"/>
+    </linearGradient>
+    <linearGradient id="brass" x1="12" y1="8" x2="52" y2="56" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#e7ca88"/>
+      <stop offset="55%" stop-color="#cca967"/>
+      <stop offset="100%" stop-color="#9e7b40"/>
+    </linearGradient>
+    <linearGradient id="sage" x1="14" y1="16" x2="36" y2="44" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#c3d4b4"/>
+      <stop offset="100%" stop-color="#87a17b"/>
+    </linearGradient>
+    <linearGradient id="terra" x1="32" y1="22" x2="50" y2="48" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#d8916f"/>
+      <stop offset="100%" stop-color="#9e422f"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Warm obsidian archival badge -->
+  <rect x="2" y="2" width="60" height="60" rx="15" fill="url(#bg)" stroke="url(#brass)" stroke-width="2.2"/>
+
+  <!-- Subtle seamless carousel vertical seam guide in brushed brass -->
+  <line x1="32" y1="9" x2="32" y2="55" stroke="#cca967" stroke-opacity="0.45" stroke-width="1.3" stroke-dasharray="2.5 2.5"/>
+
+  <!-- Left tilted archival Polaroid card -->
+  <g transform="rotate(-7 24 33)">
+    <rect x="11" y="16" width="24" height="30" rx="2.6" fill="#f5efe2" stroke="#1c1916" stroke-opacity="0.22" stroke-width="0.8"/>
+    <rect x="13.6" y="18.6" width="18.8" height="20" rx="1.4" fill="url(#sage)"/>
+    <!-- Delicate botanical hill silhouette inside left Polaroid -->
+    <path d="M13.6 34.5 Q19.5 28.5 24.5 32.5 T32.4 31.2 V38.6 H13.6 Z" fill="#24352a" fill-opacity="0.72"/>
+    <circle cx="27.2" cy="23.5" r="2.2" fill="#f5efe2" fill-opacity="0.85"/>
+  </g>
+
+  <!-- Right overlapping collage plate bridging the carousel seam -->
+  <g transform="rotate(6 41 34)">
+    <rect x="29" y="19" width="24" height="29" rx="2.6" fill="#faf5ea" stroke="#1c1916" stroke-opacity="0.24" stroke-width="0.8"/>
+    <rect x="31.6" y="21.6" width="18.8" height="19.5" rx="1.4" fill="url(#terra)"/>
+    <!-- Arch window highlight inside right plate -->
+    <path d="M36.5 41.1 V31.4 A4.5 4.5 0 0 1 45.5 31.4 V41.1 Z" fill="#f5efe2" fill-opacity="0.82"/>
+  </g>
+
+  <!-- Translucent frosted cream washi tape anchoring top bridge -->
+  <g transform="rotate(-11 33 17)">
+    <rect x="23" y="13.5" width="18" height="5.5" rx="1.1" fill="#efe5cf" fill-opacity="0.84" stroke="#ffffff" stroke-opacity="0.4" stroke-width="0.6"/>
+  </g>
+
+  <!-- Signature 4-point brass editorial star -->
+  <path d="M51 10 L52.4 13.6 L56 15 L52.4 16.4 L51 20 L49.6 16.4 L46 15 L49.6 13.6 Z" fill="url(#brass)"/>
+</svg>

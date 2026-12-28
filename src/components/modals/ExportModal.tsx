@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { CheckCircle2, Download, FileArchive, Image as ImageIcon, Loader2, X } from 'lucide-react';
+import { CheckCircle2, Download, FileArchive, Image as ImageIcon, Loader2, Sparkles, X } from 'lucide-react';
 import { useStudioStore } from '../../store/useStudioStore';
 import { exportPanoramaStrip, exportSlidesAsZip, renderSlideToCanvas } from '../../engine/exportCanvas';
 import { getSlideHeight } from '../../utils/geometry';
@@ -10,9 +10,12 @@ export const ExportModal: React.FC = () => {
   const project = useStudioStore((s) => s.project);
   const mediaMap = useStudioStore((s) => s.mediaMap);
   const activeSlideIndex = useStudioStore((s) => s.activeSlideIndex);
+  const setGlobalFilter = useStudioStore((s) => s.setGlobalFilter);
+  const setPaperGrainOpacity = useStudioStore((s) => s.setPaperGrainOpacity);
   const notify = useStudioStore((s) => s.notify);
 
   const [format, setFormat] = useState<'png' | 'jpeg'>('png');
+  const [exportScale, setExportScale] = useState<1 | 2>(2);
   const [busy, setBusy] = useState(false);
   const [progressText, setProgressText] = useState('');
   const [progressPct, setProgressPct] = useState(0);
@@ -21,7 +24,20 @@ export const ExportModal: React.FC = () => {
   if (!open) return null;
 
   const slideH = getSlideHeight(project.aspectRatio);
+  const outW = 1080 * exportScale;
+  const outH = slideH * exportScale;
+  const hasHazyPreset = project.globalFilter === 'vintage' || project.globalFilter === 'dreamy' || project.paperGrainOpacity > 0.1;
   const safeBaseName = project.name.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'scrapbook-carousel';
+
+  const handleCrispPhotosFix = () => {
+    if (project.globalFilter === 'vintage' || project.globalFilter === 'dreamy') {
+      setGlobalFilter('fuji');
+    }
+    if (project.paperGrainOpacity > 0.08) {
+      setPaperGrainOpacity(0.06);
+    }
+    notify('Filter & grain dijernihkan (Fuji Superia + Grain 6%) — foto jauh lebih tajam & cerah!', 'success');
+  };
 
   const triggerDownload = (blob: Blob, filename: string) => {
     const url = URL.createObjectURL(blob);
@@ -41,14 +57,22 @@ export const ExportModal: React.FC = () => {
     setProgressPct(2);
     setProgressText('Mempersiapkan font & foto HD...');
     try {
-      const zipBlob = await exportSlidesAsZip(project, mediaMap, format, (cur, total) => {
-        setProgressPct(Math.round((cur / total) * 95));
-        setProgressText(`Merender Slide ${cur} / ${total} (1080 × ${slideH} px)...`);
-      });
+      const zipBlob = await exportSlidesAsZip(
+        project,
+        mediaMap,
+        format,
+        (cur, total) => {
+          setProgressPct(Math.round((cur / total) * 95));
+          setProgressText(`Merender Slide ${cur} / ${total} (${outW} × ${outH} px)...`);
+        },
+        exportScale
+      );
       setProgressPct(100);
       setProgressText('Membungkus ZIP...');
-      triggerDownload(zipBlob, `${safeBaseName}-${project.slideCount}slides.zip`);
-      setDoneMessage(`Berhasil! ${project.slideCount} slide HD (${format.toUpperCase()}) terpotong presisi tanpa celah.`);
+      triggerDownload(zipBlob, `${safeBaseName}-${project.slideCount}slides-${exportScale === 2 ? 'uhd' : 'hd'}.zip`);
+      setDoneMessage(
+        `Berhasil! ${project.slideCount} slide ${exportScale === 2 ? 'Ultra HD 2×' : 'HD 1×'} (${outW}×${outH} ${format.toUpperCase()}) terpotong presisi tanpa celah.`
+      );
       notify(`ZIP ${project.slideCount} slide berhasil diunduh!`, 'success');
     } catch (err) {
       notify(`Export gagal: ${err instanceof Error ? err.message : 'Unknown error'}`, 'error');
@@ -86,14 +110,17 @@ export const ExportModal: React.FC = () => {
     setProgressPct(30);
     setProgressText(`Merender Slide ${activeSlideIndex + 1}...`);
     try {
-      const canvas = await renderSlideToCanvas(project, mediaMap, activeSlideIndex, { scale: 1 });
+      const canvas = await renderSlideToCanvas(project, mediaMap, activeSlideIndex, { scale: exportScale });
       const mime = format === 'png' ? 'image/png' : 'image/jpeg';
       const blob = await new Promise<Blob>((resolve, reject) =>
-        canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('Gagal membuat gambar'))), mime, 0.94)
+        canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('Gagal membuat gambar'))), mime, 0.96)
       );
       setProgressPct(100);
-      triggerDownload(blob, `${safeBaseName}-slide-${String(activeSlideIndex + 1).padStart(2, '0')}.${format === 'png' ? 'png' : 'jpg'}`);
-      setDoneMessage(`Slide ${activeSlideIndex + 1} HD berhasil diunduh!`);
+      triggerDownload(
+        blob,
+        `${safeBaseName}-slide-${String(activeSlideIndex + 1).padStart(2, '0')}.${format === 'png' ? 'png' : 'jpg'}`
+      );
+      setDoneMessage(`Slide ${activeSlideIndex + 1} (${outW}×${outH} px) berhasil diunduh!`);
     } catch (err) {
       notify(`Export slide gagal: ${err instanceof Error ? err.message : 'Unknown error'}`, 'error');
     } finally {
@@ -108,7 +135,7 @@ export const ExportModal: React.FC = () => {
           <div>
             <h2 className="text-sm font-extrabold text-white">Export Carousel Instagram HD</h2>
             <p className="text-[11px] text-zinc-400 mt-0.5">
-              {project.slideCount} slide × 1080 × {slideH} px ({project.aspectRatio}) • Nol celah sambungan
+              {project.slideCount} slide × {outW} × {outH} px ({project.aspectRatio}) • Nol celah sambungan
             </p>
           </div>
           <button
@@ -122,6 +149,62 @@ export const ExportModal: React.FC = () => {
         </div>
 
         <div className="p-5 space-y-4">
+          {/* Smart Photo Clarity Alert if legacy hazy filter or heavy grain is active */}
+          {hasHazyPreset && (
+            <div className="rounded-xl bg-amber-400/12 border border-amber-400/45 p-3 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="text-[11px] font-extrabold text-amber-200 flex items-center gap-1.5">
+                  <Sparkles className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                  <span>Filter &ldquo;{project.globalFilter === 'vintage' ? 'Vintage Fade' : project.globalFilter}&rdquo; / Grain {Math.round(project.paperGrainOpacity * 100)}% aktif</span>
+                </div>
+                <p className="text-[10px] text-amber-100/80 mt-0.5 leading-snug">
+                  Klik untuk ganti ke Fuji Superia + Grain 6% supaya warna & ketajaman foto sejernih Snapcore.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={handleCrispPhotosFix}
+                className="px-2.5 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-zinc-950 text-[10.5px] font-extrabold shrink-0 transition cursor-pointer"
+              >
+                Jernihkan
+              </button>
+            </div>
+          )}
+
+          {/* Resolution selector (Ultra HD 2x vs Standard 1x) */}
+          <div className="space-y-1.5">
+            <label className="text-[11px] font-bold text-zinc-400 uppercase">Ketajaman & Resolusi Output</label>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setExportScale(2)}
+                className={`p-3 rounded-xl border text-left transition ${
+                  exportScale === 2
+                    ? 'bg-emerald-500/15 border-emerald-400 text-emerald-200'
+                    : 'bg-zinc-900 border-zinc-800 text-zinc-300 hover:border-zinc-600'
+                }`}
+              >
+                <div className="text-xs font-extrabold">Ultra HD 2× (Rekomendasi)</div>
+                <div className="text-[10px] opacity-80 mt-0.5">2160 × {slideH * 2} px · 4× lebih tajam</div>
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setExportScale(1)}
+                className={`p-3 rounded-xl border text-left transition ${
+                  exportScale === 1
+                    ? 'bg-amber-400/15 border-amber-400 text-amber-200'
+                    : 'bg-zinc-900 border-zinc-800 text-zinc-300 hover:border-zinc-600'
+                }`}
+              >
+                <div className="text-xs font-extrabold">Standar IG 1×</div>
+                <div className="text-[10px] opacity-80 mt-0.5">1080 × {slideH} px · File lebih ringan</div>
+              </button>
+            </div>
+          </div>
+
           {/* Format selector */}
           <div className="space-y-1.5">
             <label className="text-[11px] font-bold text-zinc-400 uppercase">Format Gambar</label>

@@ -5,11 +5,13 @@ import {
   ChevronLeft,
   ChevronRight,
   Expand,
+  Layers,
   LayoutGrid,
   Loader2,
   RotateCcw,
   RotateCw,
   Scissors,
+  Sparkles,
   Square,
   Trash2,
   Upload,
@@ -19,9 +21,14 @@ import { useStudioStore } from '../../store/useStudioStore';
 import { MediaAsset } from '../../types/scene';
 import { extractFilesFromDataTransfer, UNIVERSAL_IMAGE_ACCEPT } from '../../utils/imageImport';
 import { runAiBackgroundRemoval } from '../../utils/aiCutout';
+import {
+  comparePhotoNamesNatural,
+  findSimilarPhotoGroups,
+  getPhotoEffectiveTime,
+} from '../../utils/colorAnalysis';
 
 type SheetFilter = 'user' | 'unused' | 'used' | 'cutout' | 'demo';
-type SheetSort = 'newest' | 'name' | 'orientation' | 'color';
+type SheetSort = 'name' | 'oldest' | 'newest' | 'orientation' | 'color';
 
 function formatAspectLabel(w: number, h: number): string {
   if (!w || !h) return '1:1';
@@ -39,6 +46,8 @@ function formatAspectLabel(w: number, h: number): string {
 export const ContactSheetModal: React.FC = () => {
   const show = useStudioStore((s) => s.showContactSheet);
   const setShow = useStudioStore((s) => s.setShowContactSheet);
+  const contactSheetMode = useStudioStore((s) => s.contactSheetMode);
+  const setContactSheetMode = useStudioStore((s) => s.setContactSheetMode);
   const project = useStudioStore((s) => s.project);
   const mediaMap = useStudioStore((s) => s.mediaMap);
   const selectedMediaIds = useStudioStore((s) => s.selectedMediaIds);
@@ -56,11 +65,13 @@ export const ContactSheetModal: React.FC = () => {
   const notify = useStudioStore((s) => s.notify);
 
   const [filter, setFilter] = useState<SheetFilter>('user');
-  const [sortBy, setSortBy] = useState<SheetSort>('newest');
+  const [sortBy, setSortBy] = useState<SheetSort>('name');
   const [columns, setColumns] = useState<number>(5);
   const [anchorId, setAnchorId] = useState<string | null>(null);
   const [lightboxId, setLightboxId] = useState<string | null>(null);
   const [confirmDeleteArmed, setConfirmDeleteArmed] = useState(false);
+  const [confirmDeleteSimilarArmed, setConfirmDeleteSimilarArmed] = useState(false);
+  const [keptOverrides, setKeptOverrides] = useState<Record<string, string>>({});
   const [isRotatingBatch, setIsRotatingBatch] = useState(false);
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -80,6 +91,21 @@ export const ContactSheetModal: React.FC = () => {
   }, [project.elements]);
 
   const allAssets = useMemo(() => Object.values(mediaMap), [mediaMap]);
+  const userPhotoAssets = useMemo(() => allAssets.filter((a) => !a.isDemo && !a.isCutout), [allAssets]);
+  const similarGroups = useMemo(() => findSimilarPhotoGroups(userPhotoAssets), [userPhotoAssets]);
+  const resolvedSimilarGroups = useMemo(() => {
+    return similarGroups.map((group) => {
+      const overrideId = keptOverrides[group.groupId];
+      const keptId =
+        overrideId && group.assets.some((a) => a.id === overrideId) ? overrideId : group.bestId;
+      const redundantIds = group.assets.filter((a) => a.id !== keptId).map((a) => a.id);
+      return { ...group, keptId, redundantIds };
+    });
+  }, [similarGroups, keptOverrides]);
+  const allSimilarRedundantIds = useMemo(
+    () => resolvedSimilarGroups.flatMap((g) => g.redundantIds),
+    [resolvedSimilarGroups]
+  );
   const counts = useMemo(() => {
     let user = 0;
     let unused = 0;
@@ -110,10 +136,12 @@ export const ContactSheetModal: React.FC = () => {
     });
 
     list = [...list];
-    if (sortBy === 'newest') {
-      list.sort((a, b) => b.lastModified - a.lastModified || a.name.localeCompare(b.name));
-    } else if (sortBy === 'name') {
-      list.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+    if (sortBy === 'name') {
+      list.sort((a, b) => comparePhotoNamesNatural(a.name, b.name));
+    } else if (sortBy === 'oldest') {
+      list.sort((a, b) => getPhotoEffectiveTime(a) - getPhotoEffectiveTime(b) || comparePhotoNamesNatural(a.name, b.name));
+    } else if (sortBy === 'newest') {
+      list.sort((a, b) => getPhotoEffectiveTime(b) - getPhotoEffectiveTime(a) || comparePhotoNamesNatural(a.name, b.name));
     } else if (sortBy === 'orientation') {
       list.sort((a, b) => a.width / Math.max(1, a.height) - b.width / Math.max(1, b.height));
     } else if (sortBy === 'color') {
@@ -128,11 +156,19 @@ export const ContactSheetModal: React.FC = () => {
     () => selectedMediaIds.filter((id) => mediaMap[id] && !mediaMap[id].isDemo),
     [selectedMediaIds, mediaMap]
   );
+  const lightboxPool = useMemo(
+    () =>
+      contactSheetMode === 'similar'
+        ? resolvedSimilarGroups.flatMap((g) => g.assets)
+        : visibleAssets,
+    [contactSheetMode, resolvedSimilarGroups, visibleAssets]
+  );
 
-  // Reset confirmation arm whenever selection changes
+  // Reset confirmation arm whenever selection or view mode changes
   useEffect(() => {
     setConfirmDeleteArmed(false);
-  }, [selectedMediaIds, filter, show]);
+    setConfirmDeleteSimilarArmed(false);
+  }, [selectedMediaIds, filter, contactSheetMode, show, similarGroups.length]);
 
   // Keyboard shortcuts inside Contact Sheet (Ctrl+A, Esc, Delete, Lightbox arrows)
   useEffect(() => {
@@ -152,10 +188,10 @@ export const ContactSheetModal: React.FC = () => {
         }
         if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
           e.preventDefault();
-          const idx = visibleAssets.findIndex((a) => a.id === lightboxId);
-          if (idx >= 0 && visibleAssets.length > 1) {
-            const nextIdx = (idx + (e.key === 'ArrowRight' ? 1 : -1) + visibleAssets.length) % visibleAssets.length;
-            setLightboxId(visibleAssets[nextIdx].id);
+          const idx = lightboxPool.findIndex((a) => a.id === lightboxId);
+          if (idx >= 0 && lightboxPool.length > 1) {
+            const nextIdx = (idx + (e.key === 'ArrowRight' ? 1 : -1) + lightboxPool.length) % lightboxPool.length;
+            setLightboxId(lightboxPool[nextIdx].id);
           }
           return;
         }
@@ -195,7 +231,7 @@ export const ContactSheetModal: React.FC = () => {
   }, [
     show,
     lightboxId,
-    visibleAssets,
+    lightboxPool,
     selectableVisible,
     selectedMediaIds,
     selectedDeletableIds,
@@ -298,7 +334,21 @@ export const ContactSheetModal: React.FC = () => {
   };
 
   const lightboxAsset = lightboxId ? mediaMap[lightboxId] : null;
-  const lightboxIndex = lightboxAsset ? visibleAssets.findIndex((a) => a.id === lightboxAsset.id) : -1;
+  const lightboxIndex = lightboxAsset ? lightboxPool.findIndex((a) => a.id === lightboxAsset.id) : -1;
+
+  const handleDeleteAllSimilarRedundant = async () => {
+    if (allSimilarRedundantIds.length === 0) return;
+    if (lightboxId && allSimilarRedundantIds.includes(lightboxId)) {
+      setLightboxId(null);
+    }
+    const deletedCount = allSimilarRedundantIds.length;
+    await removeUserMediaBatch(allSimilarRedundantIds);
+    setConfirmDeleteSimilarArmed(false);
+    notify(
+      `${deletedCount} foto burst/mirip dibersihkan! Tersisa foto tertajam di tiap grup.`,
+      'success'
+    );
+  };
 
   return (
     <div
@@ -395,7 +445,7 @@ export const ContactSheetModal: React.FC = () => {
 
       {/* Filter + Sort + Desktop Multi-Select Action Bar */}
       <div className="px-6 py-2.5 bg-[#111318] border-b border-zinc-800/80 flex flex-wrap items-center justify-between gap-3 shrink-0">
-        {/* Left: Filter Pills & Sort */}
+        {/* Left: Mode Switch + Filter Pills & Sort */}
         <div className="flex items-center gap-2 flex-wrap">
           <div className="flex items-center bg-zinc-900 rounded-lg p-0.5 border border-zinc-800 text-[11px] font-bold">
             {(
@@ -411,11 +461,14 @@ export const ContactSheetModal: React.FC = () => {
                 key={k}
                 type="button"
                 onClick={() => {
+                  setContactSheetMode('grid');
                   setFilter(k);
                   setAnchorId(null);
                 }}
                 className={`px-2.5 py-1 rounded-md transition ${
-                  filter === k ? 'bg-zinc-100 text-zinc-950' : 'text-zinc-400 hover:text-zinc-200'
+                  contactSheetMode === 'grid' && filter === k
+                    ? 'bg-zinc-100 text-zinc-950'
+                    : 'text-zinc-400 hover:text-zinc-200'
                 }`}
               >
                 {label}
@@ -423,99 +476,58 @@ export const ContactSheetModal: React.FC = () => {
             ))}
           </div>
 
-          <select
-            value={sortBy}
-            onChange={(e) => setSortBy(e.target.value as SheetSort)}
-            aria-label="Urutkan Foto"
-            className="px-2.5 py-1.5 rounded-lg bg-zinc-900 border border-zinc-800 text-[11px] font-semibold text-zinc-200 focus:outline-none focus:border-amber-400"
+          <button
+            type="button"
+            onClick={() =>
+              setContactSheetMode(contactSheetMode === 'similar' ? 'grid' : 'similar')
+            }
+            className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-extrabold inline-flex items-center gap-1.5 transition cursor-pointer ${
+              contactSheetMode === 'similar'
+                ? 'bg-amber-400 text-zinc-950 border-amber-300 shadow'
+                : similarGroups.length > 0
+                  ? 'bg-amber-400/15 hover:bg-amber-400/25 border-amber-400/50 text-amber-200'
+                  : 'bg-zinc-900 hover:bg-zinc-800 border-zinc-800 text-zinc-400'
+            }`}
+            title="Kelompokkan otomatis foto burst atau angle mirip secara lokal agar mudah dipilih yang terbaik"
           >
-            <option value="newest">Urut: Terbaru</option>
-            <option value="name">Urut: Nama File A–Z</option>
-            <option value="orientation">Urut: Portrait → Landscape</option>
-            <option value="color">Urut: Harmoni Warna</option>
-          </select>
+            <Layers className="w-3.5 h-3.5 shrink-0" />
+            <span>Saring Mirip ({similarGroups.length})</span>
+          </button>
+
+          {contactSheetMode === 'grid' && (
+            <select
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as SheetSort)}
+              aria-label="Urutkan Foto"
+              className="px-2.5 py-1.5 rounded-lg bg-zinc-900 border border-zinc-800 text-[11px] font-semibold text-zinc-200 focus:outline-none focus:border-amber-400"
+            >
+              <option value="name">Urut: Nama File A–Z (Persis Folder)</option>
+              <option value="oldest">Urut: Waktu Foto (Terlama→Terbaru)</option>
+              <option value="newest">Urut: Waktu Foto (Terbaru→Terlama)</option>
+              <option value="orientation">Urut: Portrait → Landscape</option>
+              <option value="color">Urut: Harmoni Warna</option>
+            </select>
+          )}
         </div>
 
-        {/* Right: Multi-Select & Bulk Operations */}
+        {/* Right: Multi-Select & Bulk Operations (or 1-Click Similar Burst Clean) */}
         <div className="flex items-center gap-2 flex-wrap">
-          {selectableVisible.length > 0 && (
-            <>
-              <button
-                type="button"
-                onClick={() => {
-                  if (selectedDeletableIds.length === selectableVisible.length) {
-                    clearSelectedMediaIds();
-                  } else {
-                    setSelectedMediaIds(selectableVisible.map((a) => a.id));
-                  }
-                }}
-                className="px-2.5 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-[11px] font-bold text-zinc-200 flex items-center gap-1.5 transition"
-              >
-                {selectedDeletableIds.length === selectableVisible.length ? (
-                  <CheckSquare className="w-3.5 h-3.5 text-amber-300" />
-                ) : (
-                  <Square className="w-3.5 h-3.5 text-zinc-400" />
-                )}
-                {selectedDeletableIds.length === selectableVisible.length
-                  ? 'Batal Pilih Semua'
-                  : `Pilih Semua (${selectableVisible.length})`}
-              </button>
-
-              {filter === 'user' && counts.unused > 0 && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    setSelectedMediaIds(
-                      visibleAssets.filter((a) => !a.isDemo && !usedMediaIds.has(a.id)).map((a) => a.id)
-                    )
-                  }
-                  className="px-2.5 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-[11px] font-semibold text-zinc-300 transition"
-                >
-                  Pilih Belum Dipakai ({counts.unused})
-                </button>
-              )}
-            </>
-          )}
-
-          {selectedDeletableIds.length > 0 && (
-            <div className="flex items-center gap-1.5 pl-2 border-l border-zinc-800">
-              <span className="px-2 py-1 rounded bg-amber-400/15 border border-amber-400/40 text-amber-300 text-[11px] font-extrabold font-mono">
-                {selectedDeletableIds.length} dipilih
-              </span>
-
-              <button
-                type="button"
-                disabled={isRotatingBatch}
-                onClick={() => void handleBatchRotate(270)}
-                className="p-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-200 disabled:opacity-40"
-                title="Putar semua foto terpilih -90° (Kiri)"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                disabled={isRotatingBatch}
-                onClick={() => void handleBatchRotate(90)}
-                className="p-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-200 disabled:opacity-40"
-                title="Putar semua foto terpilih +90° (Kanan)"
-              >
-                <RotateCw className="w-3.5 h-3.5" />
-              </button>
-
-              {confirmDeleteArmed ? (
-                <div className="flex items-center gap-1">
+          {contactSheetMode === 'similar' ? (
+            allSimilarRedundantIds.length > 0 && (
+              confirmDeleteSimilarArmed ? (
+                <div className="flex items-center gap-1.5">
                   <button
                     type="button"
-                    onClick={() => void handleConfirmBulkDelete()}
-                    className="px-3 py-1.5 rounded-lg bg-rose-500 hover:bg-rose-400 text-white text-[11px] font-extrabold flex items-center gap-1.5 shadow"
+                    onClick={() => void handleDeleteAllSimilarRedundant()}
+                    className="px-3 py-1.5 rounded-lg bg-rose-500 hover:bg-rose-400 text-white text-[11px] font-extrabold flex items-center gap-1.5 shadow cursor-pointer"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
-                    Yakin Hapus {selectedDeletableIds.length} Foto?
+                    Yakin Hapus {allSimilarRedundantIds.length} Foto Dobel?
                   </button>
                   <button
                     type="button"
-                    onClick={() => setConfirmDeleteArmed(false)}
-                    className="px-2 py-1.5 rounded-lg bg-zinc-800 text-zinc-300 text-[11px] font-semibold"
+                    onClick={() => setConfirmDeleteSimilarArmed(false)}
+                    className="px-2.5 py-1.5 rounded-lg bg-zinc-800 text-zinc-300 text-[11px] font-semibold cursor-pointer"
                   >
                     Batal
                   </button>
@@ -523,14 +535,111 @@ export const ContactSheetModal: React.FC = () => {
               ) : (
                 <button
                   type="button"
-                  onClick={() => setConfirmDeleteArmed(true)}
-                  className="px-3 py-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/35 border border-rose-500/50 text-rose-200 text-[11px] font-extrabold flex items-center gap-1.5 transition"
+                  onClick={() => setConfirmDeleteSimilarArmed(true)}
+                  className="px-3 py-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/35 border border-rose-500/50 text-rose-200 text-[11px] font-extrabold flex items-center gap-1.5 transition cursor-pointer"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
-                  Hapus Terpilih ({selectedDeletableIds.length})
+                  Hapus Semua Sisa Mirip ({allSimilarRedundantIds.length})
                 </button>
+              )
+            )
+          ) : (
+            <>
+              {selectableVisible.length > 0 && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (selectedDeletableIds.length === selectableVisible.length) {
+                        clearSelectedMediaIds();
+                      } else {
+                        setSelectedMediaIds(selectableVisible.map((a) => a.id));
+                      }
+                    }}
+                    className="px-2.5 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-[11px] font-bold text-zinc-200 flex items-center gap-1.5 transition"
+                  >
+                    {selectedDeletableIds.length === selectableVisible.length ? (
+                      <CheckSquare className="w-3.5 h-3.5 text-amber-300" />
+                    ) : (
+                      <Square className="w-3.5 h-3.5 text-zinc-400" />
+                    )}
+                    {selectedDeletableIds.length === selectableVisible.length
+                      ? 'Batal Pilih Semua'
+                      : `Pilih Semua (${selectableVisible.length})`}
+                  </button>
+
+                  {filter === 'user' && counts.unused > 0 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSelectedMediaIds(
+                          visibleAssets.filter((a) => !a.isDemo && !usedMediaIds.has(a.id)).map((a) => a.id)
+                        )
+                      }
+                      className="px-2.5 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-[11px] font-semibold text-zinc-300 transition"
+                    >
+                      Pilih Belum Dipakai ({counts.unused})
+                    </button>
+                  )}
+                </>
               )}
-            </div>
+
+              {selectedDeletableIds.length > 0 && (
+                <div className="flex items-center gap-1.5 pl-2 border-l border-zinc-800">
+                  <span className="px-2 py-1 rounded bg-amber-400/15 border border-amber-400/40 text-amber-300 text-[11px] font-extrabold font-mono">
+                    {selectedDeletableIds.length} dipilih
+                  </span>
+
+                  <button
+                    type="button"
+                    disabled={isRotatingBatch}
+                    onClick={() => void handleBatchRotate(270)}
+                    className="p-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-200 disabled:opacity-40"
+                    title="Putar semua foto terpilih -90° (Kiri)"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isRotatingBatch}
+                    onClick={() => void handleBatchRotate(90)}
+                    className="p-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-200 disabled:opacity-40"
+                    title="Putar semua foto terpilih +90° (Kanan)"
+                  >
+                    <RotateCw className="w-3.5 h-3.5" />
+                  </button>
+
+                  {confirmDeleteArmed ? (
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => void handleConfirmBulkDelete()}
+                        className="px-3 py-1.5 rounded-lg bg-rose-500 hover:bg-rose-400 text-white text-[11px] font-extrabold flex items-center gap-1.5 shadow"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        Yakin Hapus {selectedDeletableIds.length} Foto?
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteArmed(false)}
+                        className="px-2 py-1.5 rounded-lg bg-zinc-800 text-zinc-300 text-[11px] font-semibold"
+                      >
+                        Batal
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteArmed(true)}
+                      className="px-3 py-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/35 border border-rose-500/50 text-rose-200 text-[11px] font-extrabold flex items-center gap-1.5 transition"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Hapus Terpilih ({selectedDeletableIds.length})
+                    </button>
+                  )}
+                </div>
+              )}
+            </>
           )}
         </div>
       </div>
@@ -564,7 +673,153 @@ export const ContactSheetModal: React.FC = () => {
           </div>
         )}
 
-        {visibleAssets.length === 0 ? (
+        {contactSheetMode === 'similar' ? (
+          resolvedSimilarGroups.length === 0 ? (
+            <div className="h-full flex flex-col items-center justify-center text-center max-w-md mx-auto space-y-3 py-16">
+              <div className="w-14 h-14 rounded-2xl bg-emerald-500/15 border border-emerald-400/35 flex items-center justify-center text-emerald-300">
+                <Sparkles className="w-7 h-7" />
+              </div>
+              <div className="text-base font-bold text-zinc-100">
+                Tidak ada foto dobel atau burst mirip terdeteksi
+              </div>
+              <p className="text-xs text-zinc-400 leading-relaxed">
+                Seluruh galeri fotomu sudah variatif secara visual. Aktifkan opsi Anti-Kluster di sidebar kiri agar foto dengan suasana dekat tetap tersebar rapi lintas slide.
+              </p>
+              <button
+                type="button"
+                onClick={() => setContactSheetMode('grid')}
+                className="px-3.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs font-bold text-zinc-100 transition cursor-pointer"
+              >
+                Kembali ke Semua Foto
+              </button>
+            </div>
+          ) : (
+            <div className="space-y-5 max-w-7xl mx-auto">
+              <div className="rounded-xl bg-amber-400/10 border border-amber-400/30 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs text-amber-100">
+                <div className="space-y-0.5">
+                  <div className="font-extrabold text-amber-200">
+                    Terdeteksi {resolvedSimilarGroups.length} grup foto mirip ({allSimilarRedundantIds.length} foto dobel/burst)
+                  </div>
+                  <div className="text-[11px] text-amber-100/80">
+                    Foto paling tajam & beresolusi tertinggi otomatis ditandai <strong className="text-emerald-300">Terbaik (Disimpan)</strong>. Klik foto lain dalam grup untuk mengganti pilihan, lalu hapus sisanya dalam 1 klik.
+                  </div>
+                </div>
+              </div>
+
+              {resolvedSimilarGroups.map((group, gIdx) => (
+                <div
+                  key={group.groupId}
+                  className="rounded-2xl bg-[#15171e] border border-zinc-800/90 overflow-hidden shadow-lg"
+                >
+                  <div className="px-4 py-2.5 bg-[#191c24] border-b border-zinc-800/80 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className="px-2 py-0.5 rounded-md bg-amber-400/15 border border-amber-400/40 text-amber-300 text-[10.5px] font-mono font-extrabold">
+                        GRUP #{gIdx + 1}
+                      </span>
+                      <span className="text-xs font-bold text-zinc-200">
+                        {group.assets.length} foto mirip · 1 disimpan, {group.redundantIds.length} dobel
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void removeUserMediaBatch(group.redundantIds)}
+                      className="px-2.5 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/30 border border-rose-500/40 text-rose-200 text-[11px] font-bold inline-flex items-center gap-1.5 transition cursor-pointer"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      Hapus {group.redundantIds.length} Sisa di Grup Ini
+                    </button>
+                  </div>
+
+                  <div className="p-3.5 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3.5">
+                    {group.assets.map((asset) => {
+                      const isKept = asset.id === group.keptId;
+                      const isAutoBest = asset.id === group.bestId;
+                      const isUsed = usedMediaIds.has(asset.id);
+                      return (
+                        <div
+                          key={asset.id}
+                          onClick={() =>
+                            setKeptOverrides((prev) => ({
+                              ...prev,
+                              [group.groupId]: asset.id,
+                            }))
+                          }
+                          onDoubleClick={() => setLightboxId(asset.id)}
+                          className={`group relative rounded-xl overflow-hidden bg-[#101218] border transition cursor-pointer flex flex-col ${
+                            isKept
+                              ? 'border-emerald-400 ring-2 ring-emerald-400/55 shadow-lg shadow-emerald-500/10'
+                              : 'border-rose-500/35 hover:border-amber-400/70 opacity-85 hover:opacity-100'
+                          }`}
+                        >
+                          <div className="relative aspect-[4/3] bg-[#0b0d11] overflow-hidden flex items-center justify-center">
+                            <img
+                              src={asset.url}
+                              alt={asset.name}
+                              loading="lazy"
+                              className="w-full h-full object-contain"
+                            />
+
+                            <div className="absolute top-2 left-2 flex items-center gap-1.5 flex-wrap">
+                              {isKept ? (
+                                <span className="px-2 py-0.5 rounded-md bg-emerald-400 text-zinc-950 text-[10px] font-extrabold inline-flex items-center gap-1 shadow">
+                                  <Check className="w-3 h-3 stroke-[3]" />
+                                  {isAutoBest ? 'Terbaik (Disimpan)' : 'Dipilih (Disimpan)'}
+                                </span>
+                              ) : (
+                                <span className="px-2 py-0.5 rounded-md bg-rose-500/90 text-white text-[10px] font-bold shadow">
+                                  Sisa Burst
+                                </span>
+                              )}
+                              {isUsed && (
+                                <span className="px-1.5 py-0.5 rounded bg-zinc-950/80 border border-emerald-400/50 text-emerald-300 text-[9px] font-bold">
+                                  Di Kanvas
+                                </span>
+                              )}
+                            </div>
+
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setLightboxId(asset.id);
+                              }}
+                              title="Perbesar Lightbox"
+                              className="absolute top-2 right-2 p-1.5 rounded-md bg-black/75 hover:bg-amber-400 text-white hover:text-zinc-950 opacity-0 group-hover:opacity-100 transition"
+                            >
+                              <Expand className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+
+                          <div className="px-2.5 py-2 bg-[#161820] border-t border-zinc-800/80 flex items-center justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="text-[11px] font-semibold text-zinc-200 truncate" title={asset.name}>
+                                {asset.name}
+                              </div>
+                              <div className="text-[9.5px] font-mono text-zinc-400 flex items-center gap-1.5 mt-0.5">
+                                <span>{asset.width}×{asset.height}</span>
+                                {asset.sharpnessScore !== undefined && (
+                                  <>
+                                    <span>·</span>
+                                    <span>tajam {Math.round(asset.sharpnessScore)}</span>
+                                  </>
+                                )}
+                              </div>
+                            </div>
+                            {!isKept && (
+                              <span className="text-[10px] font-bold text-amber-300 shrink-0">
+                                Pilih ini
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )
+        ) : visibleAssets.length === 0 ? (
           <div className="h-full flex flex-col items-center justify-center text-center max-w-md mx-auto space-y-3 py-16">
             <div className="w-14 h-14 rounded-2xl bg-zinc-900 border border-zinc-800 flex items-center justify-center text-zinc-500">
               <LayoutGrid className="w-7 h-7" />
@@ -727,7 +982,7 @@ export const ContactSheetModal: React.FC = () => {
           >
             <div className="flex items-center gap-3 min-w-0">
               <span className="text-xs font-mono text-amber-300 font-bold">
-                {lightboxIndex + 1} / {visibleAssets.length}
+                {lightboxIndex + 1} / {lightboxPool.length}
               </span>
               <span className="text-sm font-bold text-white truncate">{lightboxAsset.name}</span>
               <span className="px-2 py-0.5 rounded bg-zinc-800 text-[10px] font-mono text-zinc-300 shrink-0">
@@ -766,7 +1021,7 @@ export const ContactSheetModal: React.FC = () => {
                 <button
                   type="button"
                   onClick={async () => {
-                    const nextAsset = visibleAssets[lightboxIndex + 1] ?? visibleAssets[lightboxIndex - 1] ?? null;
+                    const nextAsset = lightboxPool[lightboxIndex + 1] ?? lightboxPool[lightboxIndex - 1] ?? null;
                     await removeUserMediaBatch([lightboxAsset.id]);
                     setLightboxId(nextAsset ? nextAsset.id : null);
                   }}
@@ -786,13 +1041,13 @@ export const ContactSheetModal: React.FC = () => {
           </div>
 
           <div className="flex-1 flex items-center justify-center relative p-8 min-h-0" onClick={() => setLightboxId(null)}>
-            {visibleAssets.length > 1 && (
+            {lightboxPool.length > 1 && (
               <button
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
-                  const prev = (lightboxIndex - 1 + visibleAssets.length) % visibleAssets.length;
-                  setLightboxId(visibleAssets[prev].id);
+                  const prev = (lightboxIndex - 1 + lightboxPool.length) % lightboxPool.length;
+                  setLightboxId(lightboxPool[prev].id);
                 }}
                 className="absolute left-6 p-3 rounded-full bg-zinc-900/90 hover:bg-amber-400 text-white hover:text-zinc-950 border border-zinc-700 transition"
               >
@@ -807,13 +1062,13 @@ export const ContactSheetModal: React.FC = () => {
               className="max-w-full max-h-full object-contain rounded-lg shadow-2xl border border-white/10"
             />
 
-            {visibleAssets.length > 1 && (
+            {lightboxPool.length > 1 && (
               <button
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
-                  const next = (lightboxIndex + 1) % visibleAssets.length;
-                  setLightboxId(visibleAssets[next].id);
+                  const next = (lightboxIndex + 1) % lightboxPool.length;
+                  setLightboxId(lightboxPool[next].id);
                 }}
                 className="absolute right-6 p-3 rounded-full bg-zinc-900/90 hover:bg-amber-400 text-white hover:text-zinc-950 border border-zinc-700 transition"
               >

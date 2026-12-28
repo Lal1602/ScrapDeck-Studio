@@ -10,6 +10,7 @@ import {
   WidgetElement,
 } from '../types/scene';
 import { QUOTE_MOOD_PACKS } from '../data/quotes';
+import { isHerbariumDarkSlide } from './themeWorlds';
 
 interface Rect {
   x: number;
@@ -95,12 +96,12 @@ function resolveSlideOrnamentPalette(themeId: ThemeId, slideIdx: number): SlideP
         calloutArrow: '#cca967',
       };
     case 'herbarium': {
-      const isForest = slideIdx % 10 === 2 || slideIdx % 10 === 3 || slideIdx % 10 === 8;
-      return isForest
+      const isDark = isHerbariumDarkSlide(slideIdx);
+      return isDark
         ? {
-            primary: '#d4dec7',
+            primary: '#f2ecdd',
             secondary: '#e6b29a',
-            tape: 'rgba(212, 222, 199, 0.48)',
+            tape: 'rgba(212, 222, 199, 0.52)',
             calloutBg: '#efe5cf',
             calloutText: '#16251c',
             calloutArrow: '#d4dec7',
@@ -108,7 +109,7 @@ function resolveSlideOrnamentPalette(themeId: ThemeId, slideIdx: number): SlideP
         : {
             primary: '#16251c',
             secondary: '#9e422f',
-            tape: 'rgba(222, 211, 190, 0.72)',
+            tape: 'rgba(222, 211, 190, 0.78)',
             calloutBg: '#213328',
             calloutText: '#f2ecdd',
             calloutArrow: '#16251c',
@@ -230,29 +231,37 @@ const THEME_ORNAMENT_CATALOGS: Record<
     useMicroCallout: false,
   },
 
-  // 2. BOTANICAL FIELD HERBARIUM — Naturalist flora, entomology & wax seals (0% cartoon)
+  // 2. BOTANICAL FIELD HERBARIUM — Rich Field Atlas Ephemera (Topo badges, Stamps, Vellum, Dried Sprigs, Trail Tags & Indie Ink)
   herbarium: {
     heroMinimal: [
-      { variant: 'botanical-pressed-flower', w: 158, h: 158, rot: -6, opacity: 0.9 },
-      { variant: 'botanical-moth', w: 154, h: 154, rot: 8, opacity: 0.88 },
-      { variant: 'botanical-fern', w: 164, h: 164, rot: -10, opacity: 0.88 },
-      { variant: 'compass-rose', w: 146, h: 146, rot: 0, opacity: 0.88 },
-      { variant: 'botanical-leaf', w: 156, h: 156, rot: 10, opacity: 0.88 },
+      { variant: 'herbarium-dried-sprig', w: 168, h: 168, rot: -6, opacity: 0.94 },
+      { variant: 'herbarium-expedition-stamp', w: 148, h: 148, rot: -8, opacity: 0.92, useSecondaryAsPrimary: true },
+      { variant: 'herbarium-topo-badge', w: 158, h: 158, rot: 4, opacity: 0.94 },
+      { variant: 'herbarium-trail-tag', w: 146, h: 156, rot: 7, opacity: 0.94 },
+      { variant: 'botanical-pressed-flower', w: 156, h: 156, rot: -5, opacity: 0.92 },
+      { variant: 'herbarium-kraft-swatch', w: 162, h: 144, rot: -4, opacity: 0.94 },
+      { variant: 'botanical-moth', w: 152, h: 152, rot: 8, opacity: 0.9 },
     ],
     curatorialRich: [
-      { variant: 'botanical-wax-seal', w: 86, h: 86, rot: -8, opacity: 0.94, useSecondaryAsPrimary: true, anchorMode: 'frame-corner' },
-      { variant: 'scale-ruler', w: 196, h: 44, rot: 0, opacity: 0.82, anchorMode: 'pocket' },
-      { variant: 'botanical-leaf', w: 108, h: 108, rot: 14, opacity: 0.84, anchorMode: 'pocket' },
-      { variant: 'botanical-fern', w: 112, h: 112, rot: -12, opacity: 0.84, anchorMode: 'pocket' },
+      { variant: 'herbarium-pinned-note', w: 152, h: 112, rot: -5, opacity: 0.94, anchorMode: 'pocket' },
+      { variant: 'botanical-wax-seal', w: 84, h: 84, rot: -8, opacity: 0.95, useSecondaryAsPrimary: true, anchorMode: 'frame-corner' },
+      { variant: 'herbarium-vellum-scrap', w: 148, h: 140, rot: 5, opacity: 0.88, anchorMode: 'pocket' },
+      { variant: 'herbarium-ink-arrow', w: 118, h: 108, rot: -6, opacity: 0.9, anchorMode: 'pocket' },
+      { variant: 'brass-clip', w: 62, h: 92, rot: -8, opacity: 0.92, useSecondaryAsPrimary: true, anchorMode: 'frame-top' },
+      { variant: 'scale-ruler', w: 188, h: 42, rot: 0, opacity: 0.84, anchorMode: 'pocket' },
     ],
     seamBridges: [
-      { variant: 'botanical-fern', w: 205, h: 150, rot: 28, opacity: 0.88 },
-      { variant: 'scale-ruler', w: 265, h: 48, rot: 0, opacity: 0.86 },
-      { variant: 'botanical-moth', w: 162, h: 146, rot: -6, opacity: 0.9 },
+      { variant: 'herbarium-vellum-scrap', w: 220, h: 175, rot: -4, opacity: 0.9 },
+      { variant: 'herbarium-expedition-stamp', w: 156, h: 156, rot: 10, opacity: 0.92, useSecondaryAsPrimary: true },
+      { variant: 'herbarium-kraft-swatch', w: 210, h: 165, rot: 5, opacity: 0.94 },
+      { variant: 'herbarium-dried-sprig', w: 195, h: 165, rot: 22, opacity: 0.92 },
+      { variant: 'herbarium-topo-badge', w: 164, h: 164, rot: -5, opacity: 0.94 },
     ],
     maximalistAccents: [
-      { variant: 'botanical-pressed-flower', w: 118, h: 118, rot: 8, opacity: 0.86, anchorMode: 'pocket' },
-      { variant: 'botanical-wax-seal', w: 82, h: 82, rot: 12, opacity: 0.92, useSecondaryAsPrimary: true, anchorMode: 'frame-corner' },
+      { variant: 'herbarium-ink-arrow', w: 112, h: 102, rot: 8, opacity: 0.9, anchorMode: 'pocket' },
+      { variant: 'herbarium-trail-tag', w: 122, h: 132, rot: -9, opacity: 0.92, anchorMode: 'pocket' },
+      { variant: 'botanical-wax-seal', w: 80, h: 80, rot: 12, opacity: 0.94, useSecondaryAsPrimary: true, anchorMode: 'frame-corner' },
+      { variant: 'herbarium-pinned-note', w: 144, h: 106, rot: 6, opacity: 0.92, anchorMode: 'pocket' },
     ],
     useMicroCallout: false,
   },

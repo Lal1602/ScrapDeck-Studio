@@ -14,6 +14,7 @@ import {
   ThemeId,
 } from '../types/scene';
 import { getSlideHeight } from '../utils/geometry';
+import { createUniqueCalloutDeck, createUniqueCaptionDeck, createUniqueQuoteDeck } from '../data/quotes';
 import { THEME_DEFINITIONS } from './themes';
 import {
   buildSovereignThemeElements,
@@ -200,6 +201,7 @@ function getExpandableFrameCap(variant: PhotoFrameElement['variant']): number {
   switch (variant) {
     case 'folio-plate':
     case 'specimen-mount':
+    case 'deckle-folio':
     case 'riso-duotone-frame':
     case 'contact-loupe':
     case 'swiss-module':
@@ -210,6 +212,7 @@ function getExpandableFrameCap(variant: PhotoFrameElement['variant']): number {
     case 'spiral-notebook':
       return 6;
     case 'filmstrip':
+    case 'botanical-film':
       return 5;
     case 'index-folio':
       return 4;
@@ -232,7 +235,7 @@ function syncFrameGridLayout(frame: PhotoFrameElement): void {
     frame.gridLayout = n >= 5 ? '2x3' : '2x2';
   } else if (frame.variant === 'mini-grid') {
     frame.gridLayout = n >= 5 ? '2x3' : n === 4 ? '2x2' : n === 3 ? '1x3' : undefined;
-  } else if (frame.variant === 'filmstrip') {
+  } else if (frame.variant === 'filmstrip' || frame.variant === 'botanical-film') {
     frame.gridLayout = n >= 5 ? 'horizontal-5' : n === 4 ? 'horizontal-4' : 'horizontal-3';
   }
 }
@@ -719,9 +722,6 @@ export function generateThemeProject(
   let landIdx = 0;
   let portIdx = 0;
   let sqIdx = 0;
-  let capIdx = 0;
-  let quoteIdx = 0;
-  let calloutIdx = 0;
   let slotNum = 1;
 
   const nextId = (prefix: string) => `${prefix}-${uid++}`;
@@ -729,9 +729,9 @@ export function generateThemeProject(
   const pickLand = () => (fillDemo ? DEMO_LANDSCAPE_IDS[landIdx++ % DEMO_LANDSCAPE_IDS.length] : null);
   const pickPort = () => (fillDemo ? DEMO_PORTRAIT_IDS[portIdx++ % DEMO_PORTRAIT_IDS.length] : null);
   const pickSq = () => (fillDemo ? DEMO_SQUARE_IDS[sqIdx++ % DEMO_SQUARE_IDS.length] : null);
-  const pickCap = () => pack.captions[capIdx++ % pack.captions.length];
-  const pickQuote = () => pack.quotes[quoteIdx++ % pack.quotes.length];
-  const pickCallout = () => pack.callouts[calloutIdx++ % pack.callouts.length];
+  const pickCap = createUniqueCaptionDeck(mood);
+  const pickQuote = createUniqueQuoteDeck(mood);
+  const pickCallout = createUniqueCalloutDeck(mood);
   const pickAccent = (i: number) => theme.accentColors[i % theme.accentColors.length];
   const pickTape = (i: number) => theme.tapeColors[i % theme.tapeColors.length];
 
@@ -747,7 +747,9 @@ export function generateThemeProject(
   //    or Hybrid Flow Seamless Panoramic Photo Backdrops for the 4 classic photo-wall themes!
   const useTactile = theme.usesTactileCanvas && !options?.scenicPreset;
   if (useTactile) {
-    const tactileBgs = buildTactileSeamlessBackdrops(themeId, safeSlideCount, baseH, nextId);
+    const tactileBgs = buildTactileSeamlessBackdrops(themeId, safeSlideCount, baseH, nextId, {
+      allowHybridScenicPhotos: options?.fillBackgroundsWithDemo !== false,
+    });
     allElements.push(...tactileBgs);
   } else {
     const HARMONIZED_BG_BY_THEME: Record<string, string[]> = {
@@ -976,7 +978,7 @@ export function createExtraPhotoFramesForOverflow(
   if (extraSlotsNeeded <= 0) return [];
   const theme = THEME_DEFINITIONS[themeId] ?? THEME_DEFINITIONS.snapcore;
   const extraSpec = getThemeExclusiveExtraSpec(themeId);
-  const pack = getMoodPack(undefined, themeId);
+  const pickExtraCap = createUniqueCaptionDeck(getDefaultQuoteMood(themeId));
   const slideH = getSlideHeight(aspectRatio);
   const created: PhotoFrameElement[] = [];
   const occupied: SceneElement[] = [...existingElements];
@@ -1026,7 +1028,7 @@ export function createExtraPhotoFramesForOverflow(
       slots: Array.from({ length: slotCount }, (_, si) => makeSlot(`extra-s-${stamp}-${idx}-${si}`, null, 'EXTRA')),
       frameColor: extraSpec.frameColor,
       accentColor: extraSpec.accentColor,
-      caption: pack.captions[idx % pack.captions.length],
+      caption: pickExtraCap(),
       captionFont: theme.monoFont,
       showShadow: true,
     };

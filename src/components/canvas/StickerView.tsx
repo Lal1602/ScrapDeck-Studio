@@ -979,6 +979,176 @@ export const StickerView: React.FC<StickerViewProps> = ({ element }) => {
           </text>
         </g>
       )}
+
+      {/* V9 HERBARIUM FIELD ATLAS & TACTILE SCRAPBOOK EPHEMERA (Layered Paper, Stamps, Topo, Watercolor) */}
+      {variant === 'herbarium-vellum-scrap' && (
+        <g>
+          {/* Translucent torn tracing-vellum sheet with soft cotton edges */}
+          <path
+            d="M 10 18 L 128 14 L 132 42 L 126 68 L 134 98 L 124 126 L 14 128 L 8 92 L 14 54 Z"
+            fill={secondaryColor || '#f4ede0'}
+            fillOpacity="0.52"
+            stroke={color || '#213328'}
+            strokeOpacity="0.34"
+            strokeWidth="1.2"
+          />
+          <rect x="20" y="28" width="96" height="86" fill="none" stroke={color || '#213328'} strokeOpacity="0.28" strokeWidth="0.9" strokeDasharray="4 3" />
+          {/* Subtle grid hairlines inside vellum */}
+          <line x1="20" y1="56" x2="116" y2="56" stroke={color || '#213328'} strokeOpacity="0.16" strokeWidth="0.8" />
+          <line x1="20" y1="84" x2="116" y2="84" stroke={color || '#213328'} strokeOpacity="0.16" strokeWidth="0.8" />
+          {/* Frosted linen tape anchoring top edge */}
+          <rect x="44" y="6" width="52" height="16" rx="1" fill="#e5d9c3" fillOpacity="0.78" transform="rotate(-3 70 14)" />
+        </g>
+      )}
+
+      {variant === 'herbarium-expedition-stamp' && (
+        <g fill="none" stroke={color || '#9e422f'}>
+          {/* Vintage double-ring expedition cancellation postmark */}
+          <circle cx="70" cy="70" r="56" strokeWidth="2.4" strokeOpacity="0.86" />
+          <circle cx="70" cy="70" r="47" strokeWidth="1.2" strokeDasharray="3 3" strokeOpacity="0.72" />
+          <rect x="16" y="54" width="108" height="32" fill={secondaryColor || '#f5eee0'} fillOpacity="0.88" stroke={color || '#9e422f'} strokeWidth="1.6" />
+          <text x="70" y="68" textAnchor="middle" fontSize="11.5" fontWeight="800" letterSpacing="2.2" fill={color || '#9e422f'} fontFamily="Courier Prime, monospace" stroke="none">
+            FIELD LOG
+          </text>
+          <text x="70" y="81" textAnchor="middle" fontSize="9.5" fontWeight="700" letterSpacing="2" fill={color || '#9e422f'} fontFamily="Courier Prime, monospace" stroke="none">
+            ELEV · 2026
+          </text>
+          <text x="70" y="38" textAnchor="middle" fontSize="9" fontWeight="700" letterSpacing="2.6" fill={color || '#9e422f'} fontFamily="Courier Prime, monospace" stroke="none">
+            ARCHIVE
+          </text>
+          <text x="70" y="109" textAnchor="middle" fontSize="9" fontWeight="700" letterSpacing="2.4" fill={color || '#9e422f'} fontFamily="Courier Prime, monospace" stroke="none">
+            VERIFIED
+          </text>
+        </g>
+      )}
+
+      {variant === 'herbarium-topo-badge' && (
+        <g>
+          {/* Torn cartographic topo map square with layered contour rings & peak */}
+          <path
+            d="M 14 16 L 126 12 L 130 124 L 12 128 Z"
+            fill={secondaryColor || '#efe5cf'}
+            fillOpacity="0.92"
+            stroke={color || '#213328'}
+            strokeWidth="1.6"
+          />
+          <g fill="none" stroke={color || '#213328'} strokeLinecap="round">
+            <path d="M 24 72 C 30 34, 72 22, 104 38 C 122 48, 122 86, 100 106 C 74 124, 28 112, 24 72 Z" strokeWidth="1.2" opacity="0.55" />
+            <path d="M 38 72 C 42 46, 72 38, 94 50 C 108 58, 108 82, 92 94 C 72 108, 40 98, 38 72 Z" strokeWidth="1.4" opacity="0.78" />
+            <path d="M 52 72 C 56 58, 72 52, 84 60 C 92 66, 92 78, 82 84 C 70 92, 54 84, 52 72 Z" strokeWidth="1.5" />
+            {/* Dashed summit trail */}
+            <path d="M 22 114 Q 48 94, 70 72" stroke="#9e422f" strokeWidth="2.2" strokeDasharray="4 4" />
+          </g>
+          <polygon points="70,63 77,76 63,76" fill="#9e422f" />
+          <text x="22" y="29" fontSize="8.5" fontWeight="700" letterSpacing="1.6" fill={color || '#213328'} fontFamily="Courier Prime, monospace">
+            TOPO · 1235M
+          </text>
+        </g>
+      )}
+
+      {variant === 'herbarium-dried-sprig' && (
+        <g>
+          {/* Painterly watercolor botanical wash behind crisp engraved sprig & seed pods */}
+          <ellipse cx="72" cy="70" rx="44" ry="52" transform="rotate(-18 72 70)" fill={secondaryColor || '#9e422f'} fillOpacity="0.16" />
+          <ellipse cx="64" cy="84" rx="28" ry="34" transform="rotate(24 64 84)" fill={color || '#213328'} fillOpacity="0.13" />
+          <g fill="none" stroke={color || '#213328'} strokeLinecap="round" strokeLinejoin="round">
+            <path d="M 30 128 C 48 96, 68 62, 108 18" strokeWidth="2.6" />
+            <path d="M 50 98 C 30 88, 22 72, 34 62 C 46 70, 52 84, 50 98 Z" fill={color || '#213328'} fillOpacity="0.22" strokeWidth="1.8" />
+            <path d="M 64 78 C 86 78, 102 68, 100 54 C 84 56, 72 66, 64 78 Z" fill={color || '#213328'} fillOpacity="0.22" strokeWidth="1.8" />
+            <path d="M 76 58 C 58 46, 54 30, 66 22 C 76 32, 80 46, 76 58 Z" fill={secondaryColor || '#9e422f'} fillOpacity="0.28" strokeWidth="1.8" />
+            <path d="M 90 40 C 106 38, 118 28, 114 18 C 102 22, 94 30, 90 40 Z" fill={secondaryColor || '#9e422f'} fillOpacity="0.28" strokeWidth="1.7" />
+            {/* Tiny terracotta botanical berries */}
+            <circle cx="46" cy="54" r="4.2" fill="#9e422f" stroke="none" />
+            <circle cx="96" cy="84" r="3.8" fill="#9e422f" stroke="none" />
+            <circle cx="88" cy="92" r="2.8" fill="#9e422f" stroke="none" />
+          </g>
+        </g>
+      )}
+
+      {variant === 'herbarium-kraft-swatch' && (
+        <g>
+          {/* Layered torn raw kraft card + woven linen fabric strip + brass brad pin */}
+          <path
+            d="M 10 26 L 122 20 L 128 112 L 16 118 L 12 76 Z"
+            fill="#cfb691"
+            fillOpacity="0.92"
+            stroke="#8a6c46"
+            strokeWidth="1.3"
+          />
+          <path
+            d="M 24 38 L 118 42 L 114 98 L 20 94 Z"
+            fill={secondaryColor || '#f2ead8'}
+            fillOpacity="0.88"
+            stroke={color || '#213328'}
+            strokeOpacity="0.32"
+            strokeWidth="1"
+          />
+          <line x1="30" y1="58" x2="104" y2="60" stroke={color || '#213328'} strokeOpacity="0.24" strokeWidth="1.2" />
+          <line x1="30" y1="74" x2="94" y2="76" stroke={color || '#213328'} strokeOpacity="0.24" strokeWidth="1.2" />
+          {/* Metallic brass split-pin brad */}
+          <circle cx="70" cy="34" r="7.5" fill="#c79e54" stroke="#755622" strokeWidth="1.6" />
+          <circle cx="68" cy="32" r="2.2" fill="#f7e7ba" />
+        </g>
+      )}
+
+      {variant === 'herbarium-trail-tag' && (
+        <g>
+          {/* Vintage shipping/specimen luggage tag with twine & brass eyelet */}
+          <path d="M 38 14 C 54 4, 82 6, 86 24" fill="none" stroke="#9e8462" strokeWidth="2.2" strokeLinecap="round" />
+          <path
+            d="M 46 22 L 94 22 L 114 44 L 114 128 L 26 128 L 26 44 Z"
+            fill={secondaryColor || '#f3ead7'}
+            stroke={color || '#213328'}
+            strokeWidth="1.8"
+          />
+          <circle cx="70" cy="38" r="7" fill="#c59c52" stroke="#6f521f" strokeWidth="1.6" />
+          <circle cx="70" cy="38" r="3" fill={color || '#213328'} fillOpacity="0.35" />
+          <line x1="38" y1="58" x2="102" y2="58" stroke={color || '#213328'} strokeOpacity="0.36" strokeWidth="1.1" />
+          <text x="70" y="78" textAnchor="middle" fontSize="10.5" fontWeight="700" letterSpacing="2" fill={color || '#213328'} fontFamily="Courier Prime, monospace">
+            SPECIMEN
+          </text>
+          <text x="70" y="96" textAnchor="middle" fontSize="13" fontWeight="800" letterSpacing="1.6" fill="#9e422f" fontFamily="Courier Prime, monospace">
+            NO. 026
+          </text>
+          <line x1="38" y1="108" x2="102" y2="108" stroke={color || '#213328'} strokeOpacity="0.36" strokeWidth="1.1" strokeDasharray="3 3" />
+        </g>
+      )}
+
+      {variant === 'herbarium-ink-arrow' && (
+        <g fill="none" stroke={color || '#213328'} strokeLinecap="round" strokeLinejoin="round">
+          {/* Expressive indie scrapbook curved ink pointer + tiny sparkle star */}
+          <path d="M 16 108 C 26 52, 68 32, 118 46" strokeWidth="3.6" />
+          <path d="M 98 30 L 122 47 L 98 62" strokeWidth="3.6" />
+          <path d="M 38 30 L 41 38 L 49 41 L 41 44 L 38 52 L 35 44 L 27 41 L 35 38 Z" fill={secondaryColor || '#9e422f'} stroke="none" />
+          <circle cx="56" cy="24" r="2.6" fill={secondaryColor || '#9e422f'} stroke="none" />
+        </g>
+      )}
+
+      {variant === 'herbarium-pinned-note' && (
+        <g>
+          {/* Compact field coordinate memo strip pinned with terracotta wax pin */}
+          <path
+            d="M 10 38 L 130 34 L 128 106 L 12 108 Z"
+            fill={secondaryColor || '#f6efe0'}
+            stroke={color || '#213328'}
+            strokeOpacity="0.45"
+            strokeWidth="1.4"
+          />
+          <line x1="20" y1="58" x2="118" y2="58" stroke={color || '#213328'} strokeOpacity="0.22" strokeWidth="1" />
+          <text x="20" y="52" fontSize="9" fontWeight="700" letterSpacing="1.8" fill="#9e422f" fontFamily="Courier Prime, monospace">
+            TRAIL LOG
+          </text>
+          <text x="20" y="76" fontSize="11.5" fontWeight="700" letterSpacing="1.2" fill={color || '#213328'} fontFamily="Courier Prime, monospace">
+            07°S · 112°E
+          </text>
+          <text x="20" y="94" fontSize="9" letterSpacing="1.4" fill={color || '#213328'} fillOpacity="0.72" fontFamily="Courier Prime, monospace">
+            SAVED IN FIELD
+          </text>
+          {/* Terracotta push-pin top center */}
+          <circle cx="70" cy="34" r="8" fill="#9e422f" stroke="#5d2318" strokeWidth="1.4" />
+          <circle cx="67.5" cy="31.5" r="2.4" fill="#f5d5c8" fillOpacity="0.75" />
+        </g>
+      )}
     </svg>
   );
 };

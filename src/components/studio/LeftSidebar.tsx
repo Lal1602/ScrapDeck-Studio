@@ -1,11 +1,14 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowDownAZ,
   Check,
   CheckSquare,
+  Clock,
   Eraser,
   Expand,
   Frame,
   ImagePlus,
+  Layers,
   Loader2,
   Maximize2,
   Palette,
@@ -29,6 +32,7 @@ import { QUOTE_MOOD_LIST } from '../../data/quotes';
 import { PhotoFrameVariant, StickerVariant, TextVariant, WidgetVariant } from '../../types/scene';
 import { runAiBackgroundRemoval } from '../../utils/aiCutout';
 import { extractFilesFromDataTransfer, UNIVERSAL_IMAGE_ACCEPT } from '../../utils/imageImport';
+import { findSimilarPhotoGroups, sortPhotosByOrder } from '../../utils/colorAnalysis';
 
 const FRAME_ITEMS: Array<{ variant: PhotoFrameVariant; label: string; badge: string }> = [
   { variant: 'museum-mat', label: 'Museum Mat Galeri', badge: '1 foto' },
@@ -37,6 +41,8 @@ const FRAME_ITEMS: Array<{ variant: PhotoFrameVariant; label: string; badge: str
   { variant: 'specimen-mount', label: 'Herbarium Specimen', badge: '1 foto' },
   { variant: 'pressed-frame', label: 'Pressed Linen Frame', badge: '1–2 foto' },
   { variant: 'wax-seal-card', label: 'Wax Seal Ledger', badge: '1 foto' },
+  { variant: 'deckle-folio', label: 'Deckle Cotton Folio', badge: '1–6 foto' },
+  { variant: 'botanical-film', label: 'Botanical 35mm Roll', badge: '3–5 foto' },
   { variant: 'riso-duotone-frame', label: 'Risograph Ink Print', badge: '1 foto' },
   { variant: 'obi-strip-card', label: 'Tokyo Obi Strip', badge: '1 foto' },
   { variant: 'contact-loupe', label: '35mm Contact Sheet', badge: '4 foto' },
@@ -64,6 +70,7 @@ const WIDGET_ITEMS: Array<{ variant: WidgetVariant; label: string; desc: string 
   { variant: 'gallery-placard', label: 'Plakat Galeri Museum', desc: 'Label kurasi kuningan & serif' },
   { variant: 'specimen-label', label: 'Kartu Herbarium', desc: 'Tag klasifikasi botani & tanggal' },
   { variant: 'field-compass', label: 'Kompas Lapangan', desc: 'Dial koordinat & arah mata angin' },
+  { variant: 'expedition-pass', label: 'Izin Ekspedisi', desc: 'Tiket elevasi, rute & lubang kuningan' },
   { variant: 'riso-stamp', label: 'Stempel Risograph', desc: 'Cap tinta Jepang merah/indigo' },
   { variant: 'vertical-obi', label: 'Pita Obi Vertikal', desc: 'Strip majalah Tokyo vertikal' },
   { variant: 'drafting-scale', label: 'Skala Arsitek Swiss', desc: 'Penggaris teknis mm/ratio' },
@@ -105,6 +112,14 @@ const HIGHCRAFT_ENGRAVING_ITEMS: Array<{ variant: StickerVariant; label: string 
   { variant: 'botanical-pressed-flower', label: 'Bunga Tekan Tinta Halus' },
   { variant: 'botanical-moth', label: 'Ngengat Naturalis Vintage' },
   { variant: 'botanical-wax-seal', label: 'Segel Lilin Terracotta' },
+  { variant: 'herbarium-vellum-scrap', label: 'Sobekan Kertas Vellum' },
+  { variant: 'herbarium-expedition-stamp', label: 'Cap Stempel Ekspedisi' },
+  { variant: 'herbarium-topo-badge', label: 'Patch Peta Topografi' },
+  { variant: 'herbarium-dried-sprig', label: 'Ranting Cat Air Botani' },
+  { variant: 'herbarium-kraft-swatch', label: 'Swatch Kraft + Pin Brass' },
+  { variant: 'herbarium-trail-tag', label: 'Tag Gantung Spesimen' },
+  { variant: 'herbarium-ink-arrow', label: 'Panah Catatan Tinta' },
+  { variant: 'herbarium-pinned-note', label: 'Memo Koordinat Terpin' },
   { variant: 'compass-rose', label: 'Mawar Kompas Klasik' },
   { variant: 'scale-ruler', label: 'Penggaris Presisi' },
   { variant: 'riso-crop-marks', label: 'Crop Marks Risograph' },
@@ -172,12 +187,14 @@ export const LeftSidebar: React.FC = () => {
   const orientationSuggestions = useStudioStore((s) => s.orientationSuggestions);
   const isScanningOrientation = useStudioStore((s) => s.isScanningOrientation);
   const keepScenicBackgrounds = useStudioStore((s) => s.keepScenicBackgrounds);
+  const avoidSimilarNeighbors = useStudioStore((s) => s.avoidSimilarNeighbors);
   const uploadProgress = useStudioStore((s) => s.uploadProgress);
   const selectedMediaIds = useStudioStore((s) => s.selectedMediaIds);
   const setSelectedMediaIds = useStudioStore((s) => s.setSelectedMediaIds);
   const clearSelectedMediaIds = useStudioStore((s) => s.clearSelectedMediaIds);
   const showContactSheet = useStudioStore((s) => s.showContactSheet);
   const setShowContactSheet = useStudioStore((s) => s.setShowContactSheet);
+  const openContactSheetSimilar = useStudioStore((s) => s.openContactSheetSimilar);
 
   // Pro studio keyboard shortcut: press 'G' (Grid View, like Lightroom) to toggle fullscreen Light Table
   useEffect(() => {
@@ -203,6 +220,7 @@ export const LeftSidebar: React.FC = () => {
   const rotateMediaAsset = useStudioStore((s) => s.rotateMediaAsset);
   const setShowOrientationModal = useStudioStore((s) => s.setShowOrientationModal);
   const setKeepScenicBackgrounds = useStudioStore((s) => s.setKeepScenicBackgrounds);
+  const setAvoidSimilarNeighbors = useStudioStore((s) => s.setAvoidSimilarNeighbors);
   const fitSlotsToUserPhotos = useStudioStore((s) => s.fitSlotsToUserPhotos);
   const autoFitFramesToPhotos = useStudioStore((s) => s.autoFitFramesToPhotos);
   const setAllSlotsFitMode = useStudioStore((s) => s.setAllSlotsFitMode);
@@ -221,6 +239,7 @@ export const LeftSidebar: React.FC = () => {
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [binFilter, setBinFilter] = useState<'user' | 'unused' | 'cutout' | 'demo'>('user');
+  const [binSort, setBinSort] = useState<'name-order' | 'chronological' | 'newest'>('name-order');
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
   const [binAnchorId, setBinAnchorId] = useState<string | null>(null);
   const [confirmBinDelete, setConfirmBinDelete] = useState(false);
@@ -241,7 +260,13 @@ export const LeftSidebar: React.FC = () => {
   }, [project.elements]);
 
   const allAssets = useMemo(() => Object.values(mediaMap), [mediaMap]);
-  const userPhotoCount = useMemo(() => allAssets.filter((a) => !a.isDemo && !a.isCutout).length, [allAssets]);
+  const userPhotoAssets = useMemo(() => allAssets.filter((a) => !a.isDemo && !a.isCutout), [allAssets]);
+  const userPhotoCount = userPhotoAssets.length;
+  const similarGroups = useMemo(() => findSimilarPhotoGroups(userPhotoAssets), [userPhotoAssets]);
+  const redundantBurstCount = useMemo(
+    () => similarGroups.reduce((sum, g) => sum + g.redundantIds.length, 0),
+    [similarGroups]
+  );
   const flaggedOrientationCount = useMemo(
     () =>
       Object.entries(orientationSuggestions).filter(
@@ -251,11 +276,13 @@ export const LeftSidebar: React.FC = () => {
   );
 
   const filteredAssets = useMemo(() => {
-    if (binFilter === 'user') return allAssets.filter((a) => !a.isDemo && !a.isCutout);
-    if (binFilter === 'unused') return allAssets.filter((a) => !a.isDemo && !a.isCutout && !usedMediaIds.has(a.id));
-    if (binFilter === 'cutout') return allAssets.filter((a) => a.isCutout);
-    return allAssets.filter((a) => a.isDemo && !a.isCutout);
-  }, [allAssets, binFilter, usedMediaIds]);
+    let base: typeof allAssets;
+    if (binFilter === 'user') base = allAssets.filter((a) => !a.isDemo && !a.isCutout);
+    else if (binFilter === 'unused') base = allAssets.filter((a) => !a.isDemo && !a.isCutout && !usedMediaIds.has(a.id));
+    else if (binFilter === 'cutout') base = allAssets.filter((a) => a.isCutout);
+    else base = allAssets.filter((a) => a.isDemo && !a.isCutout);
+    return sortPhotosByOrder(base, binSort);
+  }, [allAssets, binFilter, binSort, usedMediaIds]);
 
   const selectedMediaSet = useMemo(() => new Set(selectedMediaIds), [selectedMediaIds]);
   const selectableBinAssets = useMemo(() => filteredAssets.filter((a) => !a.isDemo), [filteredAssets]);
@@ -486,23 +513,32 @@ export const LeftSidebar: React.FC = () => {
                 <div className="grid grid-cols-2 gap-1.5">
                   <button
                     type="button"
-                    onClick={() => smartAutoFill('chronological')}
-                    className="py-1.5 px-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-100 text-[11px] font-semibold transition flex items-center justify-center gap-1"
-                    title="Urut kronologis sesuai waktu/nama foto"
+                    onClick={() => smartAutoFill('name-order')}
+                    className="py-1.5 px-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700/70 hover:border-sky-400/50 text-zinc-100 text-[10.5px] font-bold transition flex items-center justify-center gap-1"
+                    title="Masukkan foto berurutan 1→N persis sesuai nama file di folder (FullSizeRender 1, 2, ... IMG_9169) tanpa diacak"
                   >
-                    <Sparkles className="w-3 h-3 text-amber-300" />
-                    Kronologis
+                    <ArrowDownAZ className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+                    Urut Nama A→Z
                   </button>
                   <button
                     type="button"
-                    onClick={() => smartAutoFill('color-harmony')}
-                    className="py-1.5 px-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-100 text-[11px] font-semibold transition flex items-center justify-center gap-1"
-                    title="Mengurutkan foto otomatis berdasarkan transisi warna sinematik!"
+                    onClick={() => smartAutoFill('chronological')}
+                    className="py-1.5 px-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700/70 hover:border-amber-400/50 text-zinc-100 text-[10.5px] font-bold transition flex items-center justify-center gap-1"
+                    title="Masukkan foto berurutan 1→N sesuai waktu asli pengambilan foto (EXIF Date Taken / waktu file) tanpa diacak"
                   >
-                    <Palette className="w-3 h-3 text-rose-400" />
-                    Harmoni Warna
+                    <Clock className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                    Urut Waktu Foto
                   </button>
                 </div>
+                <button
+                  type="button"
+                  onClick={() => smartAutoFill('color-harmony')}
+                  className="w-full py-1.5 px-2 rounded-lg bg-zinc-800/85 hover:bg-zinc-700 text-zinc-200 text-[10.5px] font-semibold transition flex items-center justify-center gap-1.5"
+                  title="Mengurutkan foto otomatis berdasarkan transisi warna sinematik!"
+                >
+                  <Palette className="w-3 h-3 text-rose-400" />
+                  Harmoni Warna Sinematik
+                </button>
 
                 {/* Global Auto-Fit Frame Dimensions & Fit Utuh (No Crop) Controls */}
                 <div className="grid grid-cols-2 gap-1.5">
@@ -547,6 +583,20 @@ export const LeftSidebar: React.FC = () => {
                     className="accent-sky-400 shrink-0"
                   />
                   <span className="leading-tight">Pertahankan Background Pemandangan</span>
+                </label>
+
+                {/* Anti-Cluster Burst / Lookalike Photo Spacing Toggle */}
+                <label
+                  className="flex items-center gap-2 px-2 py-1.5 rounded-lg bg-zinc-950/75 border border-zinc-800 text-[10.5px] text-zinc-200 cursor-pointer select-none"
+                  title="Otomatis pisahkan foto burst atau angle mirip agar tidak duduk bersebelahan di frame atau slide yang sama"
+                >
+                  <input
+                    type="checkbox"
+                    checked={avoidSimilarNeighbors}
+                    onChange={(e) => setAvoidSimilarNeighbors(e.target.checked)}
+                    className="accent-amber-400 shrink-0"
+                  />
+                  <span className="leading-tight">Jauhkan Foto Mirip / Burst (Anti-Kluster)</span>
                 </label>
               </div>
               {/* Auto-Orientation Review & Fix Button */}
@@ -658,6 +708,24 @@ export const LeftSidebar: React.FC = () => {
               </button>
             </div>
 
+            {/* Detected Burst / Similar Photos Quick Review Pill */}
+            {similarGroups.length > 0 && (
+              <button
+                type="button"
+                onClick={() => openContactSheetSimilar()}
+                className="w-full py-1.5 px-2.5 rounded-lg bg-amber-400/15 hover:bg-amber-400/25 border border-amber-400/45 text-amber-200 text-[10.5px] font-bold flex items-center justify-between gap-2 transition cursor-pointer"
+                title="Buka tampilan Saring Foto Mirip di Light Table untuk bandingkan foto burst & hapus duplikat dalam 1 klik"
+              >
+                <span className="flex items-center gap-1.5 truncate">
+                  <Layers className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                  <span className="truncate">Saring {similarGroups.length} Grup Foto Mirip</span>
+                </span>
+                <span className="px-1.5 py-0.5 rounded-full bg-amber-400 text-zinc-950 text-[9.5px] font-extrabold shrink-0">
+                  {redundantBurstCount} dobel
+                </span>
+              </button>
+            )}
+
             {/* Bin Sub-Filter Pills */}
             <div className="grid grid-cols-4 gap-1 text-[10px] font-semibold">
               {(
@@ -685,6 +753,21 @@ export const LeftSidebar: React.FC = () => {
                   {label}
                 </button>
               ))}
+            </div>
+
+            {/* Bin Sort Selector (Matches Windows Folder / EXIF Date Taken Order) */}
+            <div className="flex items-center justify-between gap-1.5 px-1 text-[10px]">
+              <span className="text-zinc-500 font-semibold shrink-0">Urutan Galeri:</span>
+              <select
+                aria-label="Urutan Galeri Foto"
+                value={binSort}
+                onChange={(e) => setBinSort(e.target.value as 'name-order' | 'chronological' | 'newest')}
+                className="flex-1 min-w-0 bg-zinc-900 border border-zinc-800 rounded-md px-1.5 py-0.5 text-[10px] font-semibold text-zinc-200 focus:outline-none focus:border-amber-400"
+              >
+                <option value="name-order">Nama File A→Z (Persis Folder)</option>
+                <option value="chronological">Waktu Foto (Terlama→Terbaru)</option>
+                <option value="newest">Waktu Foto (Terbaru→Terlama)</option>
+              </select>
             </div>
 
             {/* Compact Multi-Select & Bulk Delete Bar directly inside Sidebar Photo Bin */}

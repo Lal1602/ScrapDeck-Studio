@@ -490,6 +490,85 @@ export const WidgetView: React.FC<WidgetViewProps> = ({ element }) => {
     );
   }
 
+  // 13B. V9 HERBARIUM FIELD EXPEDITION PASS / TRAIL LOG CARD (Botanical Herbarium exclusive!)
+  if (variant === 'expedition-pass') {
+    const isDark = isDarkHex(bgColor || '#f5eedc');
+    const ink = textColor || (isDark ? '#f2ecdd' : '#213328');
+    const stamp = accentColor || (isDark ? '#e6b29a' : '#9e422f');
+    const rule = isDark ? 'rgba(212,222,199,0.28)' : 'rgba(47,69,56,0.28)';
+    const passItems =
+      items.length > 0
+        ? items
+        : [
+            { label: 'ELEVATION', value: '1235 MDPL' },
+            { label: 'WEATHER', value: 'MISTY 17°C' },
+            { label: 'SECTOR', value: 'N 07° · E 112°' },
+          ];
+    return (
+      <div
+        className="w-full h-full relative flex overflow-hidden border shadow-[0_14px_28px_rgba(20,28,22,0.22)]"
+        style={{
+          backgroundColor: bgColor || '#f5eedc',
+          borderColor: rule,
+          color: ink,
+          fontFamily: '"Courier Prime", monospace',
+        }}
+      >
+        {/* Left main expedition dossier */}
+        <div className="flex-1 min-w-0 px-5 py-4 flex flex-col justify-between">
+          <div className="flex items-center justify-between gap-2 pb-2 border-b" style={{ borderColor: rule }}>
+            <div className="flex items-center gap-2 min-w-0">
+              {/* Brass grommet eyelet */}
+              <span
+                className="w-4 h-4 rounded-full border-[2.5px] shrink-0"
+                style={{ borderColor: '#b38b4d', backgroundColor: isDark ? '#18241d' : '#d6cbb5' }}
+              />
+              <span className="text-[11px] font-bold uppercase tracking-[0.22em] truncate" style={{ color: stamp }}>
+                EXPEDITION PERMIT
+              </span>
+            </div>
+            <span className="text-[11px] opacity-75 shrink-0">{dateText || 'NO. 2026'}</span>
+          </div>
+
+          <div className="my-auto py-1">
+            <div
+              className="text-[22px] font-bold uppercase tracking-wide leading-tight truncate"
+              style={{ fontFamily: '"Fraunces", Georgia, serif' }}
+            >
+              {title || 'HIGHLAND FIELD LOG'}
+            </div>
+            {subtitle && <div className="text-[12.5px] opacity-80 mt-0.5 truncate">{subtitle}</div>}
+          </div>
+
+          <div className="grid grid-cols-3 gap-2 pt-2 border-t text-[10.5px]" style={{ borderColor: rule }}>
+            {passItems.slice(0, 3).map((it, i) => (
+              <div key={i} className="min-w-0">
+                <div className="opacity-60 text-[9px] tracking-widest uppercase">{it.label}</div>
+                <div className="font-bold truncate">{it.value}</div>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {/* Right perforated verification stub */}
+        <div
+          className="w-[74px] border-l-2 border-dashed flex flex-col items-center justify-center gap-2 p-2 shrink-0"
+          style={{ borderColor: rule, backgroundColor: isDark ? 'rgba(255,255,255,0.04)' : 'rgba(33,51,40,0.05)' }}
+        >
+          <span
+            className="px-1.5 py-0.5 border text-[9px] font-bold tracking-widest uppercase"
+            style={{ borderColor: stamp, color: stamp }}
+          >
+            PASS
+          </span>
+          <span className="text-[11px] font-bold tracking-[0.22em] -rotate-90 whitespace-nowrap opacity-75 my-4">
+            FIELD · 26
+          </span>
+        </div>
+      </div>
+    );
+  }
+
   // 14. V7 RISOGRAPH MISREGISTERED INK STAMP (Tokyo Risograph Press exclusive!)
   if (variant === 'riso-stamp') {
     return (

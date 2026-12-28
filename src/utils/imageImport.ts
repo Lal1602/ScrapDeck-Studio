@@ -24,7 +24,7 @@ const TIFF_EXTENSIONS = new Set(['tif', 'tiff']);
 export const UNIVERSAL_IMAGE_ACCEPT =
   'image/*,.heic,.heif,.hif,.tif,.tiff,.avif,.webp,.bmp,.gif,.svg,.jfif,.jpg,.jpeg,.png';
 
-const MAX_IMPORT_DIM = 2400;
+const MAX_IMPORT_DIM = 2800;
 
 export function getFileExtension(name: string): string {
   const idx = name.lastIndexOf('.');
@@ -114,8 +114,10 @@ async function resizeBlobIfOversized(blob: Blob, preserveAlpha: boolean): Promis
     canvas.height = h;
     const ctx = canvas.getContext('2d');
     if (!ctx) return blob;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(img, 0, 0, w, h);
-    return await canvasToBlob(canvas, preserveAlpha ? 'image/png' : 'image/jpeg', 0.92);
+    return await canvasToBlob(canvas, preserveAlpha ? 'image/png' : 'image/jpeg', 0.95);
   } finally {
     URL.revokeObjectURL(url);
   }

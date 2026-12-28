@@ -17,6 +17,7 @@ import {
   RotateCw,
   SlidersHorizontal,
   Undo2,
+  Unlock,
   X,
 } from 'lucide-react';
 import { useStudioStore } from '../../store/useStudioStore';
@@ -158,6 +159,9 @@ export const SeamlessCanvas: React.FC = () => {
   const deleteElement = useStudioStore((s) => s.deleteElement);
   const duplicateElement = useStudioStore((s) => s.duplicateElement);
   const nudgeElementAcrossSeam = useStudioStore((s) => s.nudgeElementAcrossSeam);
+  const toggleSlideLock = useStudioStore((s) => s.toggleSlideLock);
+
+  const lockedSlideSet = useMemo(() => new Set(project.lockedSlides ?? []), [project.lockedSlides]);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const artboardRef = useRef<HTMLDivElement>(null);
@@ -169,7 +173,9 @@ export const SeamlessCanvas: React.FC = () => {
   const cropHistoryRecordedRef = useRef(false);
   const [liveStroke, setLiveStroke] = useState<Array<{ x: number; y: number }> | null>(null);
   const liveStrokeRef = useRef<Array<{ x: number; y: number }> | null>(null);
-  const [viewportMetrics, setViewportMetrics] = useState({ scrollLeft: 0, clientWidth: 1400 });
+  const [viewportMetrics, setViewportMetrics] = useState({ scrollLeft: 0, clientWidth: 1400, clientHeight: 760 });
+  const zoomRef = useRef(zoom);
+  zoomRef.current = zoom;
   const [overlapStackIds, setOverlapStackIds] = useState<string[]>([]);
   const [showLayerMenu, setShowLayerMenu] = useState(false);
   const [showSlotPopover, setShowSlotPopover] = useState(false);
@@ -251,25 +257,94 @@ export const SeamlessCanvas: React.FC = () => {
     return filled;
   }, [project.elements]);
 
-  // Fit 1.2 slides comfortably vertically on mount & track viewport width
+  // Fit slides comfortably vertically on mount (no vertical scrollbar until zoomed-in) & track viewport size
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
-    const fitZoom = Math.max(0.24, Math.min(0.62, (el.clientHeight - 110) / slideH));
+    const ch = el.clientHeight || 760;
+    const fitZoom = Math.max(0.22, Math.min(0.62, (ch - 96) / slideH));
     setZoom(Number(fitZoom.toFixed(2)));
-    setViewportMetrics({ scrollLeft: el.scrollLeft, clientWidth: el.clientWidth || 1400 });
+    setViewportMetrics({ scrollLeft: el.scrollLeft, clientWidth: el.clientWidth || 1400, clientHeight: ch });
 
     const ro = new ResizeObserver(() => {
       if (!scrollRef.current) return;
       setViewportMetrics((prev) => ({
         ...prev,
         clientWidth: scrollRef.current?.clientWidth || prev.clientWidth,
+        clientHeight: scrollRef.current?.clientHeight || prev.clientHeight,
       }));
     });
     ro.observe(el);
     return () => ro.disconnect();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Show vertical scrollbar ONLY when canvas is zoomed-in taller than the viewport
+  const isZoomedVertically =
+    viewportMetrics.clientHeight > 0 && Math.ceil(slideH * zoom) + 84 > viewportMetrics.clientHeight;
+
+  useEffect(() => {
+    if (!isZoomedVertically && scrollRef.current && scrollRef.current.scrollTop !== 0) {
+      scrollRef.current.scrollTop = 0;
+    }
+  }, [isZoomedVertically]);
+
+  // Native non-passive wheel handler:
+  //   - Ctrl+Scroll (or trackpad pinch): smooth cursor-anchored canvas zoom (blocks browser page zoom!)
+  //   - Shift+Scroll: strictly horizontal pan along the 20-slide strip (zero vertical jitter!)
+  //   - Plain vertical scroll: scrolls vertically when zoomed-in (never hijacks sideways!)
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+
+    const onWheel = (e: WheelEvent) => {
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+        const curZoom = zoomRef.current;
+        const step = e.deltaY < 0 ? Math.max(0.04, curZoom * 0.1) : -Math.max(0.04, curZoom * 0.1);
+        const nextZoom = Number(Math.max(0.18, Math.min(1.5, curZoom + step)).toFixed(2));
+        if (nextZoom === curZoom) return;
+
+        const rect = el.getBoundingClientRect();
+        const mx = e.clientX - rect.left;
+        const my = e.clientY - rect.top;
+        const canvasX = (el.scrollLeft + mx - 64) / curZoom;
+        const canvasY = (el.scrollTop + my - 40) / curZoom;
+
+        zoomRef.current = nextZoom;
+        setZoom(nextZoom);
+
+        window.requestAnimationFrame(() => {
+          const targetLeft = Math.max(0, canvasX * nextZoom + 64 - mx);
+          const targetTop = Math.max(0, canvasY * nextZoom + 40 - my);
+          el.scrollLeft = targetLeft;
+          if (Math.ceil(slideH * nextZoom) + 84 > el.clientHeight) {
+            el.scrollTop = targetTop;
+          } else {
+            el.scrollTop = 0;
+          }
+        });
+        return;
+      }
+
+      if (e.shiftKey) {
+        e.preventDefault();
+        const delta = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+        el.scrollLeft += delta;
+        return;
+      }
+
+      // Plain vertical wheel when NOT zoomed-in: absorb cleanly so vertical scrollbar never flickers
+      // and horizontal scroll strictly requires Shift+Scroll (or horizontal trackpad swipe deltaX)
+      const verticalOverflow = Math.ceil(slideH * zoomRef.current) + 84 > el.clientHeight;
+      if (!verticalOverflow && Math.abs(e.deltaY) >= Math.abs(e.deltaX)) {
+        e.preventDefault();
+      }
+    };
+
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, [slideH, setZoom]);
 
   // Keyboard shortcuts
   useEffect(() => {
@@ -690,9 +765,10 @@ export const SeamlessCanvas: React.FC = () => {
     if (!container) return;
     const sl = container.scrollLeft;
     const cw = container.clientWidth || 1400;
+    const ch = container.clientHeight || 760;
     setViewportMetrics((prev) =>
-      Math.abs(prev.scrollLeft - sl) > 24 || prev.clientWidth !== cw
-        ? { scrollLeft: sl, clientWidth: cw }
+      Math.abs(prev.scrollLeft - sl) > 24 || prev.clientWidth !== cw || prev.clientHeight !== ch
+        ? { scrollLeft: sl, clientWidth: cw, clientHeight: ch }
         : prev
     );
     const centerPx = sl + cw / 2 - 64;
@@ -709,19 +785,12 @@ export const SeamlessCanvas: React.FC = () => {
     setActiveSlideIndex(idx);
     const slideCenter = (idx * SLIDE_WIDTH + SLIDE_WIDTH / 2) * zoom + 64;
     const targetLeft = Math.max(0, slideCenter - container.clientWidth / 2);
-    setViewportMetrics({ scrollLeft: targetLeft, clientWidth: container.clientWidth || 1400 });
+    setViewportMetrics((prev) => ({
+      scrollLeft: targetLeft,
+      clientWidth: container.clientWidth || prev.clientWidth,
+      clientHeight: container.clientHeight || prev.clientHeight,
+    }));
     container.scrollTo({ left: targetLeft, behavior: 'smooth' });
-  };
-
-  const handleWheel = (e: React.WheelEvent) => {
-    if (e.ctrlKey || e.metaKey) {
-      e.preventDefault();
-      const delta = e.deltaY > 0 ? -0.05 : 0.05;
-      setZoom(Number((zoom + delta).toFixed(2)));
-    } else if (Math.abs(e.deltaY) > Math.abs(e.deltaX) && scrollRef.current) {
-      // Natural vertical wheel scrolls horizontally along the 20-slide strip!
-      scrollRef.current.scrollLeft += e.deltaY;
-    }
   };
 
   const findOverlappingIdsAtClientPoint = (clientX: number, clientY: number): string[] => {
@@ -923,11 +992,10 @@ export const SeamlessCanvas: React.FC = () => {
 
   return (
     <div className="flex-1 flex flex-col min-w-0 h-full relative studio-canvas-bg">
-      {/* Scrollable Seamless Panorama Strip */}
+      {/* Scrollable Seamless Panorama Strip (Vertical scrollbar hides when fitted, reappears when zoomed-in) */}
       <div
         ref={scrollRef}
         onScroll={handleScroll}
-        onWheel={handleWheel}
         onPointerDown={(e) => {
           if (e.target === e.currentTarget || (e.target as HTMLElement).dataset.canvasBackdrop === 'true') {
             selectElement(null);
@@ -936,37 +1004,77 @@ export const SeamlessCanvas: React.FC = () => {
             setShowLayerMenu(false);
           }
         }}
-        className="flex-1 overflow-auto relative"
+        className={`flex-1 overflow-x-auto relative ${isZoomedVertically ? 'overflow-y-auto' : 'overflow-y-hidden'}`}
       >
         <div
           data-canvas-backdrop="true"
-          className="inline-flex flex-col items-start px-16 pt-10 pb-20"
+          className={`inline-flex flex-col items-start px-16 ${
+            isZoomedVertically ? 'pt-8 pb-14 justify-start' : 'py-4 justify-center'
+          }`}
           style={{
             minWidth: `${totalW * zoom + 128}px`,
-            minHeight: `${slideH * zoom + 120}px`,
+            minHeight: isZoomedVertically ? `${slideH * zoom + 112}px` : '100%',
           }}
         >
-          {/* Slide Number Labels Header Row */}
+          {/* Slide Number Labels Header Row (with Per-Slide Lock Toggle) */}
           <div className="flex mb-2.5 select-none" style={{ width: `${totalW * zoom}px` }}>
-            {Array.from({ length: project.slideCount }, (_, idx) => (
-              <button
-                key={idx}
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  scrollToSlide(idx);
-                }}
-                style={{ width: `${SLIDE_WIDTH * zoom}px` }}
-                className={`text-left px-2 py-1 text-xs font-semibold flex items-center justify-between border-l first:border-l-0 border-white/10 transition ${
-                  activeSlideIndex === idx ? 'text-amber-300' : 'text-zinc-400 hover:text-zinc-200'
-                }`}
-              >
-                <span>SLIDE {String(idx + 1).padStart(2, '0')}</span>
-                <span className="text-[10px] opacity-60 font-mono">
-                  1080×{slideH}
-                </span>
-              </button>
-            ))}
+            {Array.from({ length: project.slideCount }, (_, idx) => {
+              const isSlideLocked = lockedSlideSet.has(idx);
+              return (
+                <div
+                  key={idx}
+                  style={{ width: `${SLIDE_WIDTH * zoom}px` }}
+                  className={`px-2 py-1 text-xs font-semibold flex items-center justify-between gap-2 border-l first:border-l-0 border-white/10 transition ${
+                    isSlideLocked
+                      ? 'bg-amber-400/10 border-b-2 border-b-amber-400/75 rounded-t-md'
+                      : ''
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      scrollToSlide(idx);
+                    }}
+                    className={`text-left font-semibold transition cursor-pointer ${
+                      activeSlideIndex === idx
+                        ? 'text-amber-300'
+                        : isSlideLocked
+                          ? 'text-amber-200/90 hover:text-amber-100'
+                          : 'text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    SLIDE {String(idx + 1).padStart(2, '0')}
+                  </button>
+
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        toggleSlideLock(idx);
+                      }}
+                      title={
+                        isSlideLocked
+                          ? `Slide ${idx + 1} terkunci — aman dari Auto-Fit, ubah jumlah slot, atau ganti tema. Klik untuk buka kunci.`
+                          : `Kunci Slide ${idx + 1} agar headline, foto, dan crop tidak ikut kereset saat ubah tema atau jumlah slot.`
+                      }
+                      className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold border transition cursor-pointer ${
+                        isSlideLocked
+                          ? 'bg-amber-400/20 border-amber-400/60 text-amber-200 hover:bg-amber-400/30'
+                          : 'bg-zinc-900/70 border-zinc-700/70 text-zinc-400 hover:text-amber-200 hover:border-amber-400/45'
+                      }`}
+                    >
+                      {isSlideLocked ? <Lock className="w-2.5 h-2.5 shrink-0" /> : <Unlock className="w-2.5 h-2.5 shrink-0" />}
+                      <span>{isSlideLocked ? 'Terkunci' : 'Kunci'}</span>
+                    </button>
+                    <span className="text-[10px] opacity-60 font-mono text-zinc-400 hidden sm:inline">
+                      1080×{slideH}
+                    </span>
+                  </div>
+                </div>
+              );
+            })}
           </div>
 
           {/* Scaled Virtual Artboard Wrapper (outer container defines full 20-slide scroll width safely) */}
@@ -1707,20 +1815,27 @@ export const SeamlessCanvas: React.FC = () => {
         {/* Slide jump pills 1..20 */}
         <div className="flex items-center gap-1 overflow-x-auto py-1 flex-1 min-w-0">
           <span className="text-[11px] font-semibold text-zinc-400 mr-1.5 shrink-0">SLIDE:</span>
-          {Array.from({ length: project.slideCount }, (_, idx) => (
-            <button
-              key={idx}
-              type="button"
-              onClick={() => scrollToSlide(idx)}
-              className={`min-w-[28px] h-7 px-1.5 rounded-md text-xs font-mono font-semibold transition shrink-0 ${
-                activeSlideIndex === idx
-                  ? 'bg-amber-400 text-zinc-950 shadow-sm'
-                  : 'bg-zinc-800/80 text-zinc-300 hover:bg-zinc-700'
-              }`}
-            >
-              {idx + 1}
-            </button>
-          ))}
+          {Array.from({ length: project.slideCount }, (_, idx) => {
+            const isSlideLocked = lockedSlideSet.has(idx);
+            return (
+              <button
+                key={idx}
+                type="button"
+                onClick={() => scrollToSlide(idx)}
+                title={isSlideLocked ? `Slide ${idx + 1} terkunci (aman dari reset)` : `Lompat ke Slide ${idx + 1}`}
+                className={`min-w-[28px] h-7 px-1.5 rounded-md text-xs font-mono font-semibold transition shrink-0 inline-flex items-center justify-center gap-0.5 ${
+                  activeSlideIndex === idx
+                    ? 'bg-amber-400 text-zinc-950 shadow-sm'
+                    : isSlideLocked
+                      ? 'bg-amber-400/15 text-amber-200 ring-1 ring-amber-400/55 hover:bg-amber-400/25'
+                      : 'bg-zinc-800/80 text-zinc-300 hover:bg-zinc-700'
+                }`}
+              >
+                <span>{idx + 1}</span>
+                {isSlideLocked && <Lock className="w-2.5 h-2.5 shrink-0 opacity-90" />}
+              </button>
+            );
+          })}
         </div>
 
         {/* Live Photo Counter (Interactive Precision Manual Slot Target) + Zoom Controls */}
@@ -1904,11 +2019,11 @@ export const SeamlessCanvas: React.FC = () => {
               onClick={() => {
                 const el = scrollRef.current;
                 if (!el) return;
-                const fit = Math.max(0.24, Math.min(0.65, (el.clientHeight - 110) / slideH));
+                const fit = Math.max(0.22, Math.min(0.65, (el.clientHeight - 96) / slideH));
                 setZoom(Number(fit.toFixed(2)));
               }}
               className="px-2 py-1 text-zinc-200 font-mono text-[11px] hover:bg-zinc-700 rounded"
-              title="Pas dengan tinggi layar"
+              title="Pas dengan tinggi layar · Ctrl+Scroll untuk Zoom · Shift+Scroll untuk geser samping"
             >
               {Math.round(zoom * 100)}%
             </button>
